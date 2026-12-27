@@ -1,0 +1,45 @@
+name: H68K DTB
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dtb:
+    runs-on: ubuntu-24.04-arm
+    container: debian:13-slim
+    timeout-minutes: 20
+    steps:
+      - name: Install Debian build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git gcc make patch device-tree-compiler libdigest-sha-perl \
+            linux-source-6.12 shellcheck xz-utils
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compile and check H68K DTB
+        run: |
+          make source
+          make check
+          dpkg-query -W linux-source-6.12 device-tree-compiler >> output/manifest.txt
+          printf 'git_commit=%s\n' "$GITHUB_SHA" >> output/manifest.txt
+          cd output
+          sha256sum -c SHA256SUMS
+
+      - name: Upload verified DTB
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: h68k-dtb-${{ github.sha }}
+          path: output/
+          if-no-files-found: error
+          retention-days: 14

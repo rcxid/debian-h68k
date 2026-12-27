@@ -2,7 +2,47 @@
 
 项目目标是为 Hinlink H68K（RK3568）构建可直接写入 SD 卡的 Debian 13 Trixie arm64 镜像。首版只从 SD 卡启动，保留 Debian 官方内核的 APT 升级能力。eMMC 安装留到 SD 卡方案通过验收之后。
 
-当前阶段是方案 A 的离线验证。仓库尚无镜像或构建入口。下文区分已核对的包和源码、拟实现的设计以及需要真机确认的行为。
+**当前可构建并检查 H68K DTB。** 采用方案 A，使用 Debian 官方 6.12 arm64 内核和独立维护的板级设备树。当前产物只能用于开发验证，不能作为 SD 卡镜像烧录。
+
+## 快速开始
+
+### GitHub Actions
+
+[H68K DTB 工作流](.github/workflows/check.yml) 在推送到 main 或发起 Pull Request 时执行检查。在默认分支合入工作流后，可从 GitHub 的 **Actions → H68K DTB → Run workflow** 手动运行并下载 `h68k-dtb-<提交号>`，保留 14 天。执行环境为 ARM64 Ubuntu Runner 上的 Debian 13 容器。工作流只读仓库，不发布 Release。
+
+解压后在产物目录运行 `sha256sum -c SHA256SUMS`，macOS 可用 `shasum -a 256 -c SHA256SUMS`。其中 `manifest.txt` 记录 Armbian 提交和 DTC 版本，CI 还会追加仓库提交号和 Debian 源码包版本。校验和只覆盖 DTB。
+
+### Debian 13 本地构建
+
+在项目根目录执行。仅安装依赖需要管理员权限。构建只预处理 DTS 和编译设备树，支持在非 ARM64 主机运行。
+
+```sh
+sudo apt-get update
+sudo apt-get install --no-install-recommends gcc make patch device-tree-compiler \
+    libdigest-sha-perl linux-source-6.12 shellcheck xz-utils
+make source
+make check
+make verify
+```
+
+| 入口 | 行为 |
+| --- | --- |
+| `make source` | 从 /usr/src/linux-source-6.12.tar.xz 解出 Rockchip DTSI、绑定头文件及输入事件头文件到 work/ |
+| `make lint` | 对构建脚本执行 ShellCheck 和 Bash 语法检查 |
+| `make dtb` | 校验上游文件散列，在临时副本打补丁，编译并检查通过后写入 output/ |
+| `make check` | 依次执行 lint 和 dtb |
+| `make verify` | 使用 fdtget 重新检查 output/rk3568-hinlink-h68k.dtb |
+
+已有源码树时可以跳过提取，执行 `make check KERNEL_SRC=/path/to/linux-source-6.12`。也可用 `make source KERNEL_ARCHIVE=/path/to/linux-source-6.12.tar.xz` 指定 Debian 源码归档。日常 CI 跟随 Debian 13 的 6.12 更新。复现历史版本时使用第 1 节的固定输入和干净目录。
+
+### 开发进度
+
+- [x] 建立 Makefile、[板级配置](config/board.conf)、[构建脚本](scripts/build-dtb.sh)、[检查脚本](scripts/verify-dtb.sh) 和 GitHub Actions 配置。
+- [x] 保存 [Armbian 原始 DTS](dts/upstream/rk3568-hinlink-h68k.dts) 和 [PCIe 总线号候选补丁](dts/patches/0001-fix-pcie-bus-number.patch)。保留上游版权和许可证。更新上游时同时更新提交和 SHA-256，复核补丁及二进制属性。
+- [ ] 在 GitHub ARM64 Runner 验证工作流。对比实际 DTB 属性，检查有无新增告警。
+- [ ] 固定 U-Boot、DDR 和 ATF 的来源与版本，核对 SD 引导布局和 extlinux 加载行为。
+- [ ] 构建 h68k-bsp、Debian Minimal 根文件系统和升级 Hook，测试内核更新及回退。
+- [ ] 实现 `make image` 和手动镜像工作流，生成 IMG.XZ、校验和及清单。完成 SD 实机验收后再考虑发布和 eMMC 安装。
 
 ## 1. 选型和版本基线
 
@@ -62,7 +102,7 @@
 | 输入 | DTB 字节数 | DTC 结果 |
 | --- | ---: | --- |
 | 原始 Armbian DTS | 63,480 | 生成成功，2 条 pci_device_bus_num 告警 |
-| 只修改下表两个 reg 的临时副本 | 63,480 | 生成成功，0 条告警 |
+| 应用仓库内 PCIe 候选补丁 | 63,480 | 生成成功，0 条告警 |
 
 两个 PCIe 控制器在 Debian 的 rk3568.dtsi 中分属 PCI domain 1 和 2，但各自的 bus-range 都是 0 至 15。上游板级 DTS 的两个根端口地址分别编码了总线 16 和 32。建议以两个域各自的总线 0 进行首轮板测，保留原版作为对照。改动只涉及下表两处，不改变主控的 domain、bus-range、供电和复位配置。
 

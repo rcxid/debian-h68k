@@ -2,6 +2,7 @@ apt
 busybox
 ca-certificates
 cloud-guest-utils
+curl
 debian-archive-keyring
 dosfstools
 e2fsprogs
@@ -11,6 +12,7 @@ firmware-realtek
 initramfs-tools
 iproute2
 iputils-ping
+iw
 kmod
 libpam-systemd
 linux-image-arm64
@@ -18,13 +20,19 @@ mount
 openssh-client
 openssh-server
 passwd
+pciutils
 python3
+rfkill
 sudo
 systemd-resolved
 systemd-sysv
 systemd-timesyncd
+tzdata
 udev
+usbutils
 util-linux
+vim-tiny
 wireless-regdb
+wpasupplicant
 xfsprogs
 zstd

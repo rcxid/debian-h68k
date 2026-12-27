@@ -56,11 +56,15 @@ verify-bsp:
 rootfs:
 	bash scripts/build-rootfs.sh
 
-verify-rootfs:
+verify-rootfs: test-minimal
 	cd output && shasum -a 256 -c debian-13-h68k-arm64-rootfs.sha256
 	python3 -B scripts/verify-rootfs.py
 
 .PHONY: image verify-image test-growth
+.PHONY: test-minimal
+test-minimal:
+	python3 -B -m unittest discover -s tests -p "test_minimal.py"
+
 test-growth:
 	python3 -B -m unittest discover -s tests -p "test_growth.py"
 

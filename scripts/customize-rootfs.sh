@@ -13,6 +13,7 @@ target dpkg -i /tmp/h68k-bsp.deb
 rm "$root/tmp/h68k-bsp.deb"
 cp -a --no-preserve=ownership rootfs/overlay/. "$root/"
 bash scripts/configure-locale.sh "$root"
+bash scripts/configure-minimal.sh "$root" "$(cat rootfs/timezone)"
 target env -i LANG=C.UTF-8 locale charmap | grep -Fx UTF-8
 install -d "$root/boot/firmware" "$root/etc/h68k" "$root/var/lib/h68k"
 touch "$root/var/lib/h68k/initial-password"
@@ -49,6 +50,12 @@ done < rootfs/modules
 rm "$root/tmp/initramfs.files"
 for driver in dwmac-rk stmmac stmmac-platform realtek phy-rockchip-snps-pcie3 r8169 mt7921e vfat; do
     target modinfo -k "$abi" -F filename "$driver"
+done
+for tool in curl iw lspci lsusb rfkill vim.tiny wpa_supplicant wpa_cli; do
+    [[ -x $root/usr/bin/$tool || -x $root/usr/sbin/$tool ]] || {
+        echo "Missing Minimal tool: $tool" >&2
+        exit 1
+    }
 done
 target apt-get check
 target dpkg --audit > "$root/tmp/dpkg.audit"

@@ -4,6 +4,8 @@
 
 **SD 卡测试镜像**使用 Debian 官方 6.12 arm64 内核、H68K 独立 DTB 和 Armbian 启动组件。首次启动尝试扩展 SD 根分区。已在保留 eMMC Android 的设备上验证 SD 启动，暂不支持安装到 eMMC。
 
+两种镜像均默认进入命令行，使用上海时区、网络校时和内存日志。重启前请导出需要保留的日志。详见[基础工具与系统默认配置](rootfs/README.md#精简系统默认配置)。
+
 ## 快速开始
 
 已通过临时 boot.scr 启动 sd-7-1 的用户可直接安装 Release 中的 BSP deb，保留 SD 上的数据和 eMMC Android。详见[原地升级、救援和内核回退](packages/h68k-bsp/README.md)。

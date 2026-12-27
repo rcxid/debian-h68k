@@ -12,6 +12,20 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def verify_defaults(files, zone):
+    require(files["etc/localtime"].linkname == "/usr/share/zoneinfo/" + zone,
+            "incorrect timezone")
+    require(files["etc/systemd/system/default.target"].linkname.split("/")[-1]
+            == "multi-user.target", "expected console boot")
+    require(not any(p.endswith(".wants/wpa_supplicant.service") for p in files),
+            "unexpected global Wi-Fi autostart")
+    require(files["etc/machine-id"].isfile() and files["etc/machine-id"].size == 0,
+            "shared machine ID")
+    require(files["var/lib/dbus/machine-id"].linkname == "/etc/machine-id",
+            "independent D-Bus machine ID")
+    require("var/lib/systemd/random-seed" not in files, "shared random seed")
+
+
 def verify():
     packages = {}
     for line in BASE.with_suffix(".packages").read_text().splitlines():
@@ -47,7 +61,7 @@ def verify():
     require(files["usr/local/sbin/h68k-first-login"].mode & 0o111, "non-executable setup")
     require(files["usr/local/sbin/h68k-provision"].mode & 0o111, "non-executable SSH setup")
     require(contents["etc/debian_version"].startswith(b"13"), "expected Debian 13")
-    require(files["etc/machine-id"].size == 0, "shared machine ID")
+    verify_defaults(files, Path("rootfs/timezone").read_text().strip())
     require(re.search(rb"^root:!:", contents["etc/shadow"], re.M), "root is not locked")
     require(files["etc/resolv.conf"].linkname == "/run/systemd/resolve/stub-resolv.conf",
             "invalid DNS configuration")

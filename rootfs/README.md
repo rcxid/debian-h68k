@@ -20,6 +20,13 @@ make verify-rootfs
 
 构建器使用 mmdebstrap minbase，按 [包清单](packages.list) 从 trixie、trixie-updates 和 trixie-security 的 main 与 non-free-firmware 安装依赖。内核通过 linux-image-arm64 元包更新，保留 initramfs-tools 和本地 h68k-bsp。显式写入 [SD 启动模块](modules)，重建 initramfs 后核对模块清单。网卡驱动从根文件系统加载。首版仅接受 6.12 系列和未压缩的 ARM64 Image。
 
+## 精简系统默认配置
+
+- 内置 `lsusb`、`lspci`、`iw`、`rfkill`、`wpa_supplicant`、`wpa_cli`、`curl` 和 `vim.tiny`。保留 systemd-networkd，全局 wpa_supplicant 服务默认不自启。无线认证和获取地址需自行配置。
+- 默认进入 `multi-user.target`。保留 systemd-timesyncd 网络校时，RTC 使用 UTC。构建前可修改 [timezone](timezone) 中的时区名称，默认 Asia/Shanghai。现有设备可用 `sudo timedatectl set-timezone Etc/UTC` 切换到 UTC。
+- journald 使用内存，目标上限 32 MiB，单文件 4 MiB。重启后日志丢失，排查故障时先用 `sudo journalctl -b > boot.log` 导出。要恢复 Debian 默认行为，可移走 `/etc/systemd/journald.conf.d/60-h68k.conf` 后重启。
+- 构建时校验 machine-id 为空、D-Bus 使用同一标识、无预置 SSH 主机密钥或随机种子。MAC 地址由硬件、驱动和系统策略决定，镜像不写入固定地址。
+
 ## 首次启动约定
 
 - 首选 [SSH 公钥初始化](../README.md)。首次启动时 h68k-provision.service 在 ssh.service 和 serial-getty@ttyS2.service 前检查 /boot/firmware。username.txt 可省略，默认 h68k。自定义用户名以小写字母开头，最多 31 个字符，可含小写字母、数字、下划线和短横线，不可使用 root、现有用户或同名组。

@@ -1,0 +1,187 @@
+#!/usr/bin/python3 -I
+"""Read-only H68K status and boot integrity checks."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
+
+boot = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("h68k-update-boot"))))
+MIB = 1024 * 1024
+ERRORS = (OSError, ValueError, subprocess.SubprocessError)
+
+
+def read(path, default="-"):
+    try:
+        return Path(path).read_text().strip().rstrip("\0")
+    except OSError:
+        return default
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True, timeout=10).strip()
+
+
+def mount_type():
+    return command("findmnt", "-rn", "-M", "/", "-o", "FSTYPE")
+
+
+def layout(root, fs):
+    uuid = boot.check_mounts(root / "etc/h68k/boot.conf", fs)
+    fw = root / "boot/firmware"
+    slots = boot.read_slots((fw / "boot.scr").read_bytes(), uuid, fs)
+    return slots, (fw / "rollback.txt").exists()
+
+
+def network():
+    count = 0
+    for path in sorted(Path("/sys/class/net").iterdir()):
+        if not (path / "device").exists():
+            continue
+        if read(path / "type") == "1" and not (path / "wireless").exists():
+            count += 1
+        speed = read(path / "speed")
+        rate = f"{speed} Mbps" if speed.isdigit() and int(speed) else "-"
+        print(f"  {path.name:14} {read(path / 'operstate'):9} {rate:11} {read(path / 'address')}")
+    return count
+
+
+def info():
+    print("Board      ", read("/proc/device-tree/model"))
+    print("SoC        ", read("/proc/device-tree/compatible").split("\0")[-1])
+    print("OS         ", "Debian", read("/etc/debian_version"))
+    print("Kernel     ", os.uname().release)
+    print("BSP        ", command("dpkg-query", "-W", "-f=${Version}", "h68k-bsp"))
+    for path in sorted(Path("/sys/class/thermal").glob("thermal_zone*")):
+        temp = read(path / "temp")
+        if temp.lstrip("-").isdigit():
+            print(f"{read(path / 'type'):11} {int(temp) / 1000:.1f} °C")
+    for path in ("/", "/boot/firmware"):
+        print(path, command("findmnt", "-rn", "-M", path, "-o", "SOURCE,FSTYPE,AVAIL"))
+    print("Network")
+    network()
+    if os.geteuid():
+        print("Run sudo h68k-info for SD boot details.")
+        return
+    slots, rollback = layout(Path("/"), mount_type())
+    abis = list(slots)
+    print("SD default ", abis[0])
+    print("Previous   ", abis[1] if len(abis) == 2 else "-")
+    print("Rollback   ", "requested" if rollback else "disabled")
+    print("Next boot  ", abis[-1] if rollback else abis[0])
+    print("BSP DTB    ", verify_dtb(Path("/")))
+
+
+def verify_dtb(root):
+    dtb = root / "usr/lib/h68k-bsp/dtb/current" / boot.DTB
+    digest = boot.digest(dtb)
+    boot.require((dtb.parent / "SHA256SUMS").read_text().strip() == f"{digest}  {boot.DTB}",
+                 "BSP DTB checksum mismatch")
+    return digest
+
+
+def verify_kernel(root, abi, tag, current_dtb, fs):
+    base = root / "boot/firmware/h68k"
+    slot = base / tag[:8]
+    boot.verify_slot(base, abi, tag)
+    modules = root / "lib/modules" / abi
+    required = {fs, "dw_mmc-rockchip", "dwmac-rk", "r8169"}
+    for line in (modules / "modules.dep").read_text().splitlines():
+        module = modules / line.partition(":")[0]
+        name = module.name.partition(".ko")[0]
+        if name in required and module.is_file():
+            required.remove(name)
+    boot.require(not required, "missing modules: " + ", ".join(sorted(required)))
+    boot.require(boot.digest(root / "boot" / f"vmlinuz-{abi}") == boot.digest(slot / "Image"),
+                 "Image differs from installed kernel")
+    if current_dtb:
+        boot.require(boot.digest(slot / "board.dtb") == current_dtb, "default DTB differs from BSP")
+        with (slot / "uInitrd").open("rb") as ramdisk:
+            ramdisk.seek(64)
+            sha = hashlib.sha256()
+            for chunk in iter(lambda: ramdisk.read(MIB), b""):
+                sha.update(chunk)
+            boot.require(sha.hexdigest() ==
+                         boot.digest(root / "boot" / f"initrd.img-{abi}"), "stale uInitrd")
+    return sum((slot / name).stat().st_size for name in boot.FILES)
+
+
+def check(root, running):
+    status = 0
+
+    def report(level, message):
+        nonlocal status
+        status = max(status, {"OK": 0, "WARN": 1, "FAIL": 2}[level])
+        print(f"[{level}] {message}")
+
+    def attempt(label, action):
+        try:
+            result = action()
+        except ERRORS as exc:
+            report("FAIL", f"{label}: {exc}")
+            return None
+        report("OK", label)
+        return result
+
+    compatible = read(root / "proc/device-tree/compatible").split("\0")
+    report("OK" if "hinlink,h68k" in compatible else "FAIL", "H68K compatible")
+    dtb = attempt("BSP DTB checksum", lambda: verify_dtb(root))
+    fs = mount_type()
+    config = attempt("SD mounts, UUIDs and boot.scr", lambda: layout(root, fs))
+    if config:
+        slots, rollback = config
+        fw = root / "boot/firmware"
+        for name in ("boot.scr.uimg", "extlinux/extlinux.conf"):
+            if (fw / name).exists():
+                report("FAIL", f"{name} can override boot.scr")
+        if rollback:
+            report("WARN", "rollback requested" if len(slots) == 2 else "rollback without backup")
+        selected = list(slots)[-1 if rollback else 0]
+        if selected != running:
+            report("WARN", f"running {running}, next boot {selected}")
+        sizes = []
+        for index, (abi, tag) in enumerate(slots.items()):
+            size = attempt(f"{abi} boot files and modules",
+                           lambda: verify_kernel(root, abi, tag, None if index else dtb, fs))
+            if size:
+                sizes.append(size)
+        free = shutil.disk_usage(fw).free
+        need = max(sizes, default=0) + MIB
+        report("OK" if free >= need else "WARN",
+               f"BOOT free {free // MIB} MiB, staging estimate {(need + MIB - 1) // MIB} MiB")
+    for name in ("kernel/postinst.d", "kernel/postrm.d", "initramfs/post-update.d"):
+        if not os.access(root / "etc" / name / "zz-h68k-boot", os.X_OK):
+            report("FAIL", f"missing hook: {name}")
+    if (root / "var/lib/h68k/grow-root.json").exists():
+        report("WARN", "root growth pending")
+    ports = network()
+    report("OK" if ports >= 4 else "WARN", f"{ports} physical Ethernet interfaces")
+    for device in ("fe8a0000.usb2phy", "fe8b0000.usb2phy", "fd000000.usb"):
+        if not (root / "sys/bus/platform/devices" / device / "driver").exists():
+            report("WARN", f"USB driver not bound: {device}")
+    failed = command("systemctl", "list-units", "--failed", "--no-legend", "--plain", "--no-pager")
+    report("WARN" if failed else "OK", failed or "no failed systemd units")
+    return status
+
+
+def main():
+    name = Path(sys.argv[0]).name
+    argparse.ArgumentParser(prog=name, description=__doc__).parse_args()
+    if name == "h68k-info":
+        info()
+        return 0
+    if os.geteuid():
+        raise PermissionError("Run sudo h68k-check")
+    return check(Path("/"), os.uname().release)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ERRORS as error:
+        print(f"[FAIL] {error}", file=sys.stderr)
+        sys.exit(2)

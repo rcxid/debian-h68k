@@ -1,5 +1,8 @@
 """Exercise the actual installed BSP files without mounting or writing devices."""
 import hashlib
+import contextlib
+import io
+import runpy
 import struct
 import zlib
 import importlib.machinery
@@ -94,6 +97,57 @@ class BootPackage(unittest.TestCase):
             (disk / "device/type").write_text("MMC")
             with self.assertRaisesRegex(ValueError, "same SD"):
                 self.bsp.check_sd(disk)
+
+    def diagnostics(self, fs="ext4", failed=""):
+        path = self.root / "usr/sbin/h68k-check"
+        self.assertTrue(os.access(path, os.X_OK))
+        check = runpy.run_path(str(path))["check"]
+        out = io.StringIO()
+        with patch.dict(check.__globals__, mount_type=lambda: fs, network=lambda: 4,
+                        command=lambda *args: failed), patch.object(
+                check.__globals__["boot"], "check_mounts", return_value=UUID), \
+                contextlib.redirect_stdout(out):
+            status = check(self.root, OLD)
+        return status, out.getvalue()
+
+    def prepare_board(self, fs="ext4"):
+        for device in ("fe8a0000.usb2phy", "fe8b0000.usb2phy", "fd000000.usb"):
+            (self.root / "sys/bus/platform/devices" / device / "driver").mkdir(parents=True)
+        tree = self.root / "proc/device-tree"
+        tree.mkdir(parents=True)
+        (tree / "compatible").write_bytes(b"hinlink,h68k\0rockchip,rk3568\0")
+        modules = self.root / "lib/modules" / OLD
+        names = [fs, "dw_mmc-rockchip", "dwmac-rk", "r8169"]
+        for name in names:
+            (modules / (name + ".ko.xz")).touch()
+        (modules / "modules.dep").write_text("".join(n + ".ko.xz:\n" for n in names))
+
+    def test_diagnostic_status(self):
+        self.prepare_board()
+        self.assertEqual(self.diagnostics()[0], 0)
+        self.assertEqual(self.diagnostics(failed="broken.service")[0], 1)
+        (self.fat / "rollback.txt").write_text("1")
+        self.assertEqual(self.diagnostics()[0], 1)
+        self.dtbs()[0].write_bytes(b"bad")
+        self.assertEqual(self.diagnostics()[0], 2)
+        self.assertEqual(self.dtbs()[0].read_bytes(), b"bad")
+
+    def test_diagnostic_xfs_modules(self):
+        self.menu.unlink()
+        self.bsp.update(self.root, UUID, fs="xfs")
+        self.prepare_board("xfs")
+        self.assertEqual(self.diagnostics("xfs")[0], 0)
+        (self.root / "lib/modules" / OLD / "xfs.ko.xz").unlink()
+        status, report = self.diagnostics("xfs")
+        self.assertEqual(status, 2)
+        self.assertIn("missing modules: xfs", report)
+
+    def test_diagnostic_stale_initrd_and_script(self):
+        self.prepare_board()
+        (self.boot / f"initrd.img-{OLD}").write_bytes(b"stale")
+        self.assertIn("stale uInitrd", self.diagnostics()[1])
+        self.menu.write_bytes(b"broken")
+        self.assertEqual(self.diagnostics()[0], 2)
 
     def test_installed_hooks_and_noop(self):
         for hook in ("kernel/postinst.d", "kernel/postrm.d", "initramfs/post-update.d"):

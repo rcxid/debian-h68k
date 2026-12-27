@@ -51,6 +51,8 @@ jobs:
           apt-get install -y --no-install-recommends ./output/h68k-bsp_*_arm64.deb
           dpkg-query -W h68k-bsp
           test -x /usr/sbin/h68k-update-boot
+          /usr/sbin/h68k-info --help
+          /usr/sbin/h68k-check --help
           for dir in /etc/kernel/postinst.d /etc/kernel/postrm.d /etc/initramfs/post-update.d; do
             run-parts --test "$dir" | grep -Fx "$dir/zz-h68k-boot"
           done

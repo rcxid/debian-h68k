@@ -13,6 +13,8 @@ install -d "$stage/DEBIAN" "$stage/usr/sbin" "$dtb"
 install -m644 "$src/control" "$stage/DEBIAN/control"
 install -m755 "$src/hook" "$stage/DEBIAN/postinst"
 install -m755 "$src/update_boot.py" "$stage/usr/sbin/h68k-update-boot"
+install -m755 "$src/diagnostics.py" "$stage/usr/sbin/h68k-info"
+ln -s h68k-info "$stage/usr/sbin/h68k-check"
 install -m644 "output/$BOARD.dtb" output/SHA256SUMS output/manifest.txt "$dtb/"
 ln -s "$version" "$stage/usr/lib/h68k-bsp/dtb/current"
 for dir in kernel/postinst.d kernel/postrm.d initramfs/post-update.d; do

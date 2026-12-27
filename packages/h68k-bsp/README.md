@@ -1,6 +1,22 @@
-# h68k-bsp 0.3.0
+# h68k-bsp 0.3.1
 
-适用于本项目的 Debian 13 arm64、6.12 内核和独立 FAT 启动分区。包里只有板级 DTB、校验清单、同步程序和 Hook。安装过程不写 U-Boot、分区表或 eMMC。与 u-boot-menu、flash-kernel 冲突，请勿直接安装到其他板子的系统。
+适用于本项目的 Debian 13 arm64、6.12 内核和独立 FAT 启动分区。包含板级 DTB、校验清单、同步程序、Hook 和只读诊断命令。安装过程不写 U-Boot、分区表或 eMMC。与 u-boot-menu、flash-kernel 冲突，请勿直接安装到其他板子的系统。
+
+## 只读诊断
+
+从 0.3.1 起提供两个命令，无需额外安装诊断软件。请在内核升级、initramfs 更新和首次扩容结束后运行，避免读到正在切换的文件。
+
+```sh
+sudo h68k-info
+sudo h68k-check
+echo $?
+```
+
+- `h68k-info` 显示板型、SoC、Debian 与已安装 BSP 版本、运行内核、温度、分区剩余空间和网口状态。普通用户可运行 `/usr/sbin/h68k-info` 查看基础信息。root 还可查看 SD 默认内核、上一版、回退标记、预计下次启动内核和 BSP 设备树校验值。
+- `h68k-check` 需要 root。校验板型、挂载类型、UUID、同卡分区、boot.scr、启动优先级、各代启动文件指纹、Image 和关键模块（根文件系统、SD、两类有线网卡）。默认代额外比对 BSP DTB 与 initramfs，回退代按保存的指纹验证。检查升级 Hook、BOOT 空间、扩容标记、网口数量、USB 驱动绑定和失败的 systemd 单元。不会重写文件、重启服务或重新探测 USB。
+- 退出码 0 表示检查通过，1 表示有警告，2 表示关键检查失败或无法完成。未插网线不触发警告。空间估算按最大一代文件加 1 MiB 计算。出现服务告警时，用 `sudo journalctl -b -u 服务名` 查看原因。
+
+校验针对磁盘上的启动文件。不能据此判断运行时 DTB 的全部属性、外设吞吐或下次冷启动结果。
 
 ## sd-7-1 原地升级
 
@@ -8,8 +24,8 @@
 
 ```sh
 lsblk -f
-sha256sum -c h68k-bsp_0.3.0_arm64.deb.sha256
-sudo apt install ./h68k-bsp_0.3.0_arm64.deb
+sha256sum -c h68k-bsp_0.3.1_arm64.deb.sha256
+sudo apt install ./h68k-bsp_0.3.1_arm64.deb
 sudo h68k-update-boot
 sudo ls -l /boot/firmware/{boot.scr,sd71.scr}
 sudo reboot
@@ -36,7 +52,7 @@ sudo reboot
 
 ## 更新行为
 
-BSP 0.3.0 通过 findmnt 读取实际根文件系统类型，仅接受 ext4 和 XFS，并在 boot.scr 中写入对应 rootfstype。两行 boot.conf 格式保持不变。安装 BSP 不会转换已有根分区的格式。
+BSP 0.3.0 起通过 findmnt 读取实际根文件系统类型，仅接受 ext4 和 XFS，并在 boot.scr 中写入对应 rootfstype。两行 boot.conf 格式保持不变。安装 BSP 不会转换已有根分区的格式。
 
 - Debian 的 /etc/kernel/postinst.d、/etc/kernel/postrm.d、/etc/initramfs/post-update.d 和 BSP 的 postinst 共用同一程序和 /run 下的锁。安装或重建 initramfs 时校验传入的 ABI。首版拒绝未适配的系列和非原始 ARM64 Image。报错会让相应的软件包配置失败，修复原因后再执行 `dpkg --configure -a`。
 - 按 dpkg 版本顺序选择最多两个已安装的 6.12 arm64 内核。每个启动项都显式加载自己目录下的 H68K DTB。新内核只使用 /usr/lib/h68k-bsp/dtb/current 下校验通过的 DTB，不读取 Debian 内核的同名 DTB。升级 BSP 时保留上一内核启动项原先的 DTB。

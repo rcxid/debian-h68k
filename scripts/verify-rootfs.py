@@ -17,8 +17,14 @@ def verify_defaults(files, zone):
             "incorrect timezone")
     require(files["etc/systemd/system/default.target"].linkname.split("/")[-1]
             == "multi-user.target", "expected console boot")
-    require(not any(p.endswith(".wants/wpa_supplicant.service") for p in files),
-            "unexpected global Wi-Fi autostart")
+    # deb-systemd-helper records matching basenames under /var/lib, outside
+    # the system unit search path. Those records survive systemctl disable.
+    unit_dirs = ("etc/systemd/system/", "run/systemd/system/",
+                 "usr/local/lib/systemd/system/", "usr/lib/systemd/system/", "lib/systemd/system/")
+    for path in files:
+        if path.startswith(unit_dirs) and path.endswith((".wants/wpa_supplicant.service",
+                                                        ".requires/wpa_supplicant.service")):
+            raise ValueError(f"unexpected global Wi-Fi autostart: {path}")
     require(files["etc/machine-id"].isfile() and files["etc/machine-id"].size == 0,
             "shared machine ID")
     require(files["var/lib/dbus/machine-id"].linkname == "/etc/machine-id",

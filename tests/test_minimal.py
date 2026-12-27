@@ -17,7 +17,8 @@ class Minimal(unittest.TestCase):
             (root / "etc").mkdir()
             (root / "etc/timezone").write_text("UTC\n")
             stub = root / "chroot"
-            stub.write_text('#!/bin/sh\necho "$@" >> "$1/calls"\n')
+            stub.write_text('#!/bin/sh\necho "$@" >> "$1/calls"\n'
+                            'if [ "$4" = is-enabled ]; then echo disabled; exit 1; fi\n')
             stub.chmod(0o755)
             env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"])
             cmd = ["bash", "scripts/configure-minimal.sh", tmp]
@@ -48,7 +49,17 @@ class Minimal(unittest.TestCase):
             files[key] = tarfile.TarInfo()
             files[key].type = tarfile.SYMTYPE
             files[key].linkname = target
+        # Debian keeps package state even after systemctl disable.
+        suffix = "multi-user.target.wants/wpa_supplicant.service"
+        files["var/lib/systemd/deb-systemd-helper-enabled/" + suffix] = tarfile.TarInfo()
         verify(files, "Asia/Shanghai")
+        for prefix in ("etc", "run", "usr/local/lib", "usr/lib", "lib"):
+            path = prefix + "/systemd/system/" + suffix
+            link = tarfile.TarInfo()
+            link.type = tarfile.SYMTYPE
+            link.linkname = "/usr/lib/systemd/system/wpa_supplicant.service"
+            with self.assertRaisesRegex(ValueError, path):
+                verify({**files, path: link}, "Asia/Shanghai")
         with self.assertRaises(ValueError):
             verify(files, "Etc/UTC")
         for path in ("var/lib/systemd/random-seed",

@@ -17,3 +17,9 @@ fi
 chroot "$root" systemctl --root=/ set-default multi-user.target
 # Keep Wi-Fi available on demand without starting a global supplicant at boot.
 chroot "$root" systemctl --root=/ disable wpa_supplicant.service
+# A disabled unit prints "disabled" and returns a non-zero exit status.
+state=$(chroot "$root" systemctl --root=/ is-enabled wpa_supplicant.service || true)
+[[ $state == disabled ]] || {
+    echo "Expected disabled wpa_supplicant.service, got: $state" >&2
+    exit 1
+}

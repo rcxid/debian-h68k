@@ -237,7 +237,7 @@ jobs:
           for fs in ext4 xfs; do
             img="debian-13-h68k-arm64-$fs.img"
             jq -e --arg sha "$GITHUB_SHA" --arg fs "$fs" \
-              '.source == $sha and .personalized == false and .fstype == $fs' "$img.json"
+              '.source == $sha and .personalized == false and .fstype == $fs and (.generated_at | type == "number")' "$img.json"
             sha256sum "$img.xz" | cmp - "$img.xz.sha256"
             xz -t "$img.xz"
           done
@@ -254,7 +254,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag="sd-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          generated=$(jq -s 'map(.generated_at) | max' debian-13-h68k-arm64-{ext4,xfs}.img.json)
+          tag=$(TZ=Asia/Shanghai date -d "@$generated" +%Y%m%d-%H%M%S)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            tag="$tag-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          fi
           cat > notes.md <<NOTES
           Hinlink H68K (RK3568) · Debian 13 Minimal arm64 · SD 卡测试版
 

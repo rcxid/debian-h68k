@@ -263,6 +263,7 @@ def build(fstype):
                        and proc.wait() == 0, "compressed image mismatch")
         manifest = tmp / (image_name + ".json")
         manifest.write_text(json.dumps({
+            "generated_at": int(xz.stat().st_mtime),
             "source": os.getenv("GITHUB_SHA", "local"),
             "fstype": fstype, "personalized": personal, "image_bytes": SIZE, "root_uuid": root_id, "fat_uuid": fat_id,
             "partition_table": marker, "uboot": uboot.LOCK, "rootfs_sha256": sha(ARCHIVE),

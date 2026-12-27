@@ -33,7 +33,7 @@ sudo -i
 
 从 [GitHub Releases](https://github.com/rcxid/debian-h68k/releases) 的双镜像测试版 Assets 任选一个版本。建议优先使用已在旧版实机验证过的 ext4，XFS 待板测。两者共用 FAT32 启动方案和 BSP，根分区格式不同。XFS 版下载 `debian-13-h68k-arm64-xfs.img.xz`，下文校验和写卡时将文件名中的 ext4 换为 xfs。ext4 版下载 `debian-13-h68k-arm64-ext4.img.xz` 和同名 `.sha256` 文件。配套的 `.img.json` 记录源码提交、内核和分区信息。请勿选择 GitHub 自动生成的 Source code 压缩包。
 
-打开 [H68K Debian 13 工作流](https://github.com/rcxid/debian-h68k/actions/workflows/check.yml)，选择 main 上成功的运行，或选择 **Run workflow → main**。main 推送和手动运行会生成 SD 镜像，拉取请求仅检查 DTB、BSP、扩容保护和 U-Boot。main 的通用镜像成功打包后，工作流会复核提交号、SHA-256 和 XZ 完整性，随后自动发布预发布版。标签格式为 `sd-<运行编号>-<尝试次数>`，重跑不会覆盖旧版。
+打开 [H68K Debian 13 工作流](https://github.com/rcxid/debian-h68k/actions/workflows/check.yml)，选择 main 上成功的运行，或选择 **Run workflow → main**。main 推送和手动运行会生成 SD 镜像，拉取请求仅检查 DTB、BSP、扩容保护和 U-Boot。main 的通用镜像成功打包后，工作流会复核提交号、SHA-256 和 XZ 完整性，随后自动发布预发布版。新标签格式为 `YYYYMMDD-HHMMSS`（北京时间），取 ext4 与 XFS 两份压缩镜像中较晚的生成时间。清单的 `generated_at` 记录 Unix 秒。已有同名 Release 时追加运行 ID 和尝试次数，历史标签保持不变。
 
 **下载并烧录**。在下载目录运行 `shasum -a 256 -c debian-13-h68k-arm64-ext4.img.xz.sha256`。校验通过后，用支持 XZ 的写卡工具把 `debian-13-h68k-arm64-ext4.img.xz` 写入整张空闲 SD 卡。写入会覆盖卡上所有数据，请先备份并确认设备。使用上面的免串口配置，或连接串口 ttyS2、1500000 8N1 设置 root 密码。详见 [SD 镜像与扩容验收](image/README.md)。
 

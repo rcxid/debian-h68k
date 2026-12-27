@@ -2,13 +2,15 @@
 
 项目目标是为 Hinlink H68K（RK3568）构建可直接写入 SD 卡的 Debian 13 Trixie arm64 镜像。首版只从 SD 卡启动，保留 Debian 官方内核的 APT 升级能力。eMMC 安装留到 SD 卡方案通过验收之后。
 
-**当前可构建 H68K DTB 和板级支持包，并准备和校验 SD 启动组件。** 采用方案 A，使用 Debian 官方 6.12 arm64 内核和独立维护的板级设备树。当前产物只能用于开发验证，不能作为 SD 卡镜像烧录。
+**当前可构建 Debian 13 Minimal ARM64 根文件系统、DTB 和 BSP，并校验 SD 启动组件。** 采用方案 A，使用 Debian 官方 6.12 arm64 内核和独立维护的板级设备树。当前产物只能用于开发验证，不能作为 SD 卡镜像烧录。
 
 ## 快速开始
 
 ### GitHub Actions
 
-[H68K DTB, BSP and U-Boot 工作流](.github/workflows/check.yml) 在推送到 main 或发起 Pull Request 时执行检查。在默认分支合入工作流后，可从 GitHub 的 **Actions → H68K DTB, BSP and U-Boot → Run workflow** 手动运行并下载 `h68k-dtb-<提交号>` 和 `h68k-bsp-<提交号>`，保留 14 天。执行环境为 ARM64 Ubuntu Runner 上的 Debian 13 容器。DTB 和 U-Boot 分别检查。手动运行上传 DTB、清单和 BSP deb，不上传启动固件或发布 Release。
+[H68K Debian 13 工作流](.github/workflows/check.yml) 在推送到 main 时检查 DTB、BSP、U-Boot 并构建 Rootfs。拉取请求只做前三项检查。手动选择 **Actions → H68K Debian 13 → Run workflow → main** 可同时下载 DTB、BSP 和 Rootfs。工作流不发布 Release。
+
+**下载根文件系统**。选择 `h68k-rootfs-<提交号>`，解压后运行 `sha256sum -c debian-13-h68k-arm64-rootfs.sha256`。产物保留 7 天。归档需要在后续镜像组装步骤解包，不能直接烧卡。详见 [Rootfs 构建和首次登录](rootfs/README.md)。
 
 解压 DTB 后在产物目录运行 `sha256sum -c SHA256SUMS`，macOS 可用 `shasum -a 256 -c SHA256SUMS`。其中 `manifest.txt` 记录 Armbian 提交和 DTC 版本，CI 还会追加仓库提交号和 Debian 源码包版本。校验和只覆盖 DTB。
 
@@ -40,6 +42,8 @@ make verify-bsp
 | `make verify-uboot` | 离线复核 FIT、extlinux 环境和 SD 布局，运行异常输入测试 |
 | `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.1.0_arm64.deb |
 | `make verify-bsp` | 解包测试升级、回退与失败保护，需要先运行 make bsp |
+| `sudo make rootfs` | 在原生 ARM64 Debian 13 上使用已生成的 BSP 构建根文件系统，另需 mmdebstrap 等工具 |
+| `make verify-rootfs` | 校验压缩归档、软件包清单和启动所需文件 |
 
 详见 [U-Boot 启动链与 SD 布局](bootloader/README.md) 和 [BSP 安装与升级](packages/h68k-bsp/README.md)。
 
@@ -53,7 +57,8 @@ make verify-bsp
 - [x] 固定 U-Boot、DDR 和 ATF 输入，静态检查 SD 布局与 extlinux 支持。
 - [x] 提交 84004b4 已在 GitHub ARM64 Runner 通过 U-Boot 和 DTB 检查。
 - [x] 构建 h68k-bsp 和内核升级 Hook，使用临时目录测试菜单更新与回退。
-- [ ] 构建 Debian Minimal 根文件系统，在 SD 实机验证启动顺序、APT 更新和串口回退。
+- [x] 接入 Debian 13 Minimal 根文件系统构建、initramfs 模块检查和归档校验。
+- [ ] 在 SD 实机验证首次登录、网络、启动顺序、APT 更新和串口回退。
 - [ ] 实现 `make image` 和手动镜像工作流，生成 IMG.XZ、校验和及清单。完成 SD 实机验收后再考虑发布和 eMMC 安装。
 
 ## 1. 选型和版本基线
@@ -65,7 +70,7 @@ make verify-bsp
 | 设备树 | 固定 [Armbian H68K DTS](https://github.com/armbian/build/blob/ed9bce463bcd215cc865993a57aba0e067cfaccd/patch/kernel/archive/rockchip64-6.18/dt/rk3568-hinlink-h68k.dts)，使用 Debian 同版本的 DTSI 和绑定头文件编译 |
 | 启动链 | 复用 [固定的 Armbian H68K 启动包](bootloader/armbian.json)，独立于 Debian 内核更新 |
 | 板级包 | 自建 h68k-bsp，管理设备树、启动配置生成器和升级 Hook |
-| 网络 | 计划用 systemd-networkd，串口完成首次配置。首版不预设 WAN/LAN、桥接、转发、NAT 或管理面板 |
+| 网络 | 使用 systemd-networkd，串口完成首次配置。首版不预设 WAN/LAN、桥接、转发、NAT 或管理面板 |
 
 ### 离线验证输入
 

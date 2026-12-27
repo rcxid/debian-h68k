@@ -12,6 +12,8 @@ help:
 	@echo "make verify-uboot  Recheck boot files and SD layout offline"
 	@echo "make bsp      Build the arm64 board support package"
 	@echo "make verify-bsp  Test the built package in temporary directories"
+	@echo "make rootfs   Build Debian 13 Minimal on arm64 Linux as root"
+	@echo "make verify-rootfs  Inspect the compressed root filesystem"
 
 source:
 	mkdir -p work
@@ -21,7 +23,7 @@ source:
 		linux-source-6.12/include/uapi/linux/input-event-codes.h
 
 lint:
-	shellcheck -x scripts/*.sh packages/h68k-bsp/hook
+	shellcheck -x scripts/*.sh packages/h68k-bsp/hook rootfs/overlay/usr/local/sbin/h68k-first-login
 	@for file in scripts/*.sh; do bash -n "$$file" || exit 1; done
 
 dtb:
@@ -47,3 +49,11 @@ bsp: dtb
 
 verify-bsp:
 	python3 -B -m unittest discover -s tests -p "test_bsp.py"
+
+.PHONY: rootfs verify-rootfs
+rootfs:
+	bash scripts/build-rootfs.sh
+
+verify-rootfs:
+	cd output && shasum -a 256 -c debian-13-h68k-arm64-rootfs.sha256
+	python3 -B scripts/verify-rootfs.py

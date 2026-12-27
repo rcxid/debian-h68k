@@ -1,0 +1,33 @@
+# Debian 13 Minimal 根文件系统
+
+构建目标是供后续 SD 镜像组装使用的 ARM64 系统目录归档。它不包含分区表、引导区和按卡生成的启动菜单。
+
+## 构建和下载
+
+在 GitHub Actions 的 main 分支运行中下载 `h68k-rootfs-<提交号>`。本地可在原生 ARM64 Debian 13 临时构建机运行下列命令，需有创建挂载命名空间的权限。先按主文档安装 BSP 构建依赖。
+
+```sh
+sudo apt-get install --no-install-recommends mmdebstrap debian-archive-keyring util-linux mount xz-utils
+make source
+make bsp verify-bsp
+sudo make rootfs
+make verify-rootfs
+```
+
+- `output/debian-13-h68k-arm64-rootfs.tar.xz` 保存系统树、数字属主、ACL 和扩展属性。
+- `output/debian-13-h68k-arm64-rootfs.packages` 按行列出包名、版本和架构。仓库跟随 Debian 13 的正式更新，重复构建可能选中新版包。
+- `output/debian-13-h68k-arm64-rootfs.sha256` 校验以上两个文件。
+
+构建器使用 mmdebstrap minbase，按 [包清单](packages.list) 从 trixie、trixie-updates 和 trixie-security 的 main 与 non-free-firmware 安装依赖。内核通过 linux-image-arm64 元包更新，保留 initramfs-tools 和本地 h68k-bsp。显式写入 [SD 启动模块](modules)，重建 initramfs 后核对模块清单。网卡驱动从根文件系统加载。首版仅接受 6.12 系列和未压缩的 ARM64 Image。
+
+## 首次启动约定
+
+- 在可信环境连接串口 ttyS2，Linux 端使用 1500000 8N1。首次进入串口登录前需要设定本机 root 密码，然后以 root 登录。归档内 root 已锁定，没有预设密码。如果组装时已离线设置密码，首次启动会保留该密码。
+- 四个以太网口由 systemd-networkd 管理，按 eth* 和 en* 匹配，使用 DHCPv4 和 IPv6 RA。DNS 使用 systemd-resolved。没有固定 IP、转发或桥接。首次建议只接一个口，用 `networkctl` 和 `ip -br address` 确认地址。
+- SSH 主机密钥在启动 ssh.service 前由本机生成。只接受公钥，不允许密码登录。需要远程管理时，通过串口把自己的公钥写到 /root/.ssh/authorized_keys，目录和文件权限分别设为 700、600。默认不带授权密钥。
+
+## 下阶段集成
+
+将归档以 root 权限解到空的 ext4 根分区，保留数字 UID/GID、文件权限、符号链接、ACL 与扩展属性。挂载 FAT32 启动分区后再写入 fstab 和 /etc/h68k/boot.conf，按 [BSP 集成说明](../packages/h68k-bsp/README.md) 生成菜单并核对分区 UUID。Rootfs 构建期间不启用 UUID 绑定，不向宿主启动分区写入任何内容。
+
+CI 的 Rootfs 任务只在 main 推送或手动选择 main 时运行，使用一次性 ARM64 容器并为 mmdebstrap 授予挂载能力。校验覆盖归档内容和软件包，板上串口、网络及 APT 内核升级仍需实测。

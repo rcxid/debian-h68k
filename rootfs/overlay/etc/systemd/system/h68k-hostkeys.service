@@ -1,0 +1,8 @@
+[Unit]
+Description=Generate missing SSH host keys on this H68K
+Before=ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -A
+RemainAfterExit=yes

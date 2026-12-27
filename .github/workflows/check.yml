@@ -1,4 +1,4 @@
-name: H68K DTB, BSP and U-Boot
+name: H68K Debian 13
 
 on:
   push:
@@ -50,7 +50,7 @@ jobs:
           sha256sum -c SHA256SUMS
 
       - name: Upload verified BSP
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v6
         with:
           name: h68k-bsp-${{ github.sha }}
@@ -91,3 +91,54 @@ jobs:
           make verify-uboot
           cd output/uboot
           sha256sum -c SHA256SUMS
+
+  rootfs:
+    needs: dtb
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    container:
+      image: debian:13-slim
+      # mmdebstrap isolates its mounts and sets up /proc and /dev for initramfs.
+      options: --cap-add=SYS_ADMIN --security-opt apparmor=unconfined
+    steps:
+      - name: Install native ARM64 bootstrap tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git make mmdebstrap debian-archive-keyring \
+            util-linux mount xz-utils libdigest-sha-perl python3
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: h68k-bsp-${{ github.sha }}
+          path: output
+      - name: Bootstrap Debian 13 and build kernel initramfs
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! make rootfs 2>&1 | tee /tmp/bootstrap.log; then
+            tail -n 20 /tmp/bootstrap.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
+      - name: Verify compressed root filesystem
+        run: |
+          if ! make verify-rootfs > /tmp/verify.log 2>&1; then
+            tail -n 12 /tmp/verify.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
+          cat /tmp/verify.log
+      - name: Upload root filesystem and package manifest
+        uses: actions/upload-artifact@v6
+        with:
+          name: h68k-rootfs-${{ github.sha }}
+          path: output/debian-13-h68k-arm64-rootfs.*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

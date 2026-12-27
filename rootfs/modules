@@ -1,0 +1,10 @@
+gpio-rockchip
+i2c-rk3x
+rk808-regulator
+fixed
+gpio-regulator
+io-domain
+dw_mmc
+dw_mmc-pltfm
+dw_mmc-rockchip
+ext4

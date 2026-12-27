@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+flag=/var/lib/h68k/initial-password
+[ -f "$flag" ] || exit 0
+# If a password was provisioned offline, never reset it from the console.
+if ! LC_ALL=C passwd -S root | grep -q '^root P '; then
+    echo 'H68K initial setup: set the local root password, then log in as root.'
+    passwd root
+fi
+rm -f "$flag"

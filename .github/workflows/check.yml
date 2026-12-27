@@ -1,4 +1,4 @@
-name: H68K DTB
+name: H68K DTB and U-Boot
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
             ca-certificates git gcc make patch device-tree-compiler libdigest-sha-perl \
             linux-source-6.12 shellcheck xz-utils
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
@@ -37,9 +37,34 @@ jobs:
 
       - name: Upload verified DTB
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: h68k-dtb-${{ github.sha }}
-          path: output/
+          path: |
+            output/*.dtb
+            output/manifest.txt
+            output/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
+
+  uboot:
+    runs-on: ubuntu-24.04-arm
+    container: debian:13-slim
+    timeout-minutes: 10
+    steps:
+      - name: Install boot verification tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git make python3 libarchive-tools device-tree-compiler
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Verify Armbian boot chain and SD layout
+        run: |
+          make uboot
+          make verify-uboot
+          cd output/uboot
+          sha256sum -c SHA256SUMS

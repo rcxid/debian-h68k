@@ -1,0 +1,21 @@
+{
+  "package": "linux-u-boot-hinlink-h68k-current",
+  "version": "26.11.6",
+  "url": "https://apt.armbian.com/pool/main/l/linux-u-boot-hinlink-h68k-current/linux-u-boot-hinlink-h68k-current_26.11.6_arm64__2017.09-S39cd-P9126-Hb7f1-V3e3c-Bd800-R448a.deb",
+  "sha256": "b3312197ae9e6d23b77f50afd6f61622809927ef7cc932bce79921c12faceb7d",
+  "radxa_revision": "39cd993e5d6296635438e84f4576b3a9bf76f86e",
+  "ddr": "1.21",
+  "bl31": "1.44",
+  "sector_bytes": 512,
+  "first_partition_lba": 32768,
+  "files": {
+    "idbloader.img": {
+      "lba": 64,
+      "sha256": "e56cede38fd865447d70f20a9f86df579d94a9dde848dbc58e8dba8d7739423b"
+    },
+    "u-boot.itb": {
+      "lba": 16384,
+      "sha256": "287f6ddb45cc012746b96d09c026388582fb34f50cc019eb96be279331515aee"
+    }
+  }
+}

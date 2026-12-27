@@ -1,0 +1,84 @@
+#!/usr/bin/python3 -I
+"""Import the first administrator from the SD boot partition once."""
+import os
+from pathlib import Path
+import pwd
+import re
+import subprocess
+import sys
+
+BOOT = Path("/boot/firmware")
+FLAG = Path("/var/lib/h68k/initial-password")
+KEYFILE = "authorized_keys"
+USERFILE = "username.txt"
+
+
+def parse(username, text):
+    name = username.strip() or "h68k"
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", name) or name == "root":
+        raise ValueError("invalid administrator name")
+    if len(text.encode()) > 65536:
+        raise ValueError("authorized_keys exceeds 64 KiB")
+    keys = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 2 or parts[0] not in (
+                "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256",
+                "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+                "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"):
+            raise ValueError("expected plain OpenSSH public keys, one per line")
+        key = " ".join(parts[:2]) + "\n"
+        if subprocess.run(["ssh-keygen", "-lf", "-"], input=key.encode(),
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+            raise ValueError("invalid SSH public key")
+        keys.append(key)
+    if not keys:
+        raise ValueError("missing SSH public key")
+    return name, "".join(keys)
+
+
+def install_user(name, keys):
+    home = Path("/home") / name
+    if home.exists() or home.is_symlink():
+        raise ValueError("refusing to modify an existing home")
+    subprocess.run(["useradd", "-m", "-U", "-G", "sudo", "-s", "/bin/bash",
+                    "-p", "!", name], check=True)
+    account = pwd.getpwnam(name)
+    ssh = home / ".ssh"
+    ssh.mkdir(mode=0o700)
+    authorized = ssh / KEYFILE
+    authorized.write_text(keys)
+    authorized.chmod(0o600)
+    os.chown(authorized, account.pw_uid, account.pw_gid)
+    os.chown(ssh, account.pw_uid, account.pw_gid)
+    rule = Path("/etc/sudoers.d/99-h68k-admin")
+    with rule.open("x") as f:
+        f.write(f"{name} ALL=(ALL:ALL) NOPASSWD: ALL\n")
+    rule.chmod(0o440)
+    subprocess.run(["visudo", "-c"], check=True)
+
+
+def provision(boot, marker):
+    source = boot / KEYFILE
+    username = boot / USERFILE
+    if not marker.is_file() or not source.is_file():
+        return
+    if source.stat().st_size > 65536 or (username.exists() and username.stat().st_size > 128):
+        raise ValueError("invalid provisioning file size")
+    name, keys = parse(username.read_text() if username.exists() else "", source.read_text())
+    install_user(name, keys)
+    os.sync()
+    marker.unlink()
+    os.sync()
+    source.unlink()
+    username.unlink(missing_ok=True)
+    print(f"H68K: SSH administrator {name} configured")
+
+
+if __name__ == "__main__":
+    try:
+        provision(BOOT, FLAG)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"H68K provisioning failed: {exc}")

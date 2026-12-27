@@ -43,6 +43,7 @@ def verify():
     for name, data in expected.items():
         require(contents[name] == data and files[name].uid == 0, f"bad overlay: {name}")
     require(files["usr/local/sbin/h68k-first-login"].mode & 0o111, "non-executable setup")
+    require(files["usr/local/sbin/h68k-provision"].mode & 0o111, "non-executable SSH setup")
     require(contents["etc/debian_version"].startswith(b"13"), "expected Debian 13")
     require(files["etc/machine-id"].size == 0, "shared machine ID")
     require(re.search(rb"^root:!:", contents["etc/shadow"], re.M), "root is not locked")

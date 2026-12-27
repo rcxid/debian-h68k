@@ -1,0 +1,10 @@
+[Unit]
+Description=Import the H68K SSH administrator on initial setup
+RequiresMountsFor=/boot/firmware
+ConditionPathExists=/var/lib/h68k/initial-password
+Before=ssh.service serial-getty@ttyS2.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/h68k-provision
+RemainAfterExit=yes

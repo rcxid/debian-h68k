@@ -6,13 +6,34 @@
 
 ## 快速开始
 
+### 不接串口，直接用 SSH 登录
+
+**用公开镜像**。烧录后、第一次通电前，把 SD 卡的 FAT32 分区 BOOT 重新挂载。在根目录放两个纯文本文件，`username.txt` 写用户名，`authorized_keys` 写 OpenSSH 公钥，每行一把。只提供公钥时默认用户名为 `h68k`。macOS 示例（按实际挂载路径修改，使用自己的 .pub 文件）：
+
+```sh
+printf '%s\n' vision > /Volumes/BOOT/username.txt
+cp ~/.ssh/id_ed25519.pub /Volumes/BOOT/authorized_keys
+diskutil eject /Volumes/BOOT
+```
+
+**手动打包时预置**。打开 [Run workflow](https://github.com/rcxid/debian-h68k/actions/workflows/check.yml)，选择 main，填写 `username` 和 `authorized_keys`，后者粘贴公钥全文。下载 `h68k-personal-<提交号>` 并解开外层 ZIP。定制版跳过 Release，但公开仓库的 Actions 参数、日志和产物仍可能对他人可见。只输入公钥，绝不能输入私钥或密码。不要把定制镜像发给其他用户。
+
+接上网线开机，在路由器 DHCP 租约中查找主机名 `h68k` 的地址。用填写的用户名登录，以下地址仅作示例：
+
+```sh
+ssh -i ~/.ssh/id_ed25519 vision@192.168.1.100
+sudo -i
+```
+
+首次导入成功后 root 密码保持锁定，管理员支持免密 sudo。没有有效公钥时保留串口配置方式。详见 [首次登录约定](rootfs/README.md)。
+
 ### 镜像下载与自动发布
 
 从 [GitHub Releases](https://github.com/rcxid/debian-h68k/releases) 的最新测试版 Assets 下载 `debian-13-h68k-arm64.img.xz` 和同名 `.sha256` 文件。配套的 `.img.json` 记录源码提交、内核和分区信息。请勿选择 GitHub 自动生成的 Source code 压缩包。
 
-打开 [H68K Debian 13 工作流](https://github.com/rcxid/debian-h68k/actions/workflows/check.yml)，选择 main 上成功的运行，或选择 **Run workflow → main**。main 推送和手动运行会生成 SD 镜像，拉取请求仅检查 DTB、BSP、扩容保护和 U-Boot。每次 main 成功打包后，工作流会复核提交号、SHA-256 和 XZ 完整性，随后自动发布预发布版。标签格式为 `sd-<运行编号>-<尝试次数>`，重跑不会覆盖旧版。
+打开 [H68K Debian 13 工作流](https://github.com/rcxid/debian-h68k/actions/workflows/check.yml)，选择 main 上成功的运行，或选择 **Run workflow → main**。main 推送和手动运行会生成 SD 镜像，拉取请求仅检查 DTB、BSP、扩容保护和 U-Boot。main 的通用镜像成功打包后，工作流会复核提交号、SHA-256 和 XZ 完整性，随后自动发布预发布版。标签格式为 `sd-<运行编号>-<尝试次数>`，重跑不会覆盖旧版。
 
-**下载并烧录**。在下载目录运行 `shasum -a 256 -c debian-13-h68k-arm64.img.xz.sha256`。校验通过后，用支持 XZ 的写卡工具把 `debian-13-h68k-arm64.img.xz` 写入整张空闲 SD 卡。写入会覆盖卡上所有数据，请先备份并确认设备。首次测试用串口 ttyS2、1500000 8N1，按提示设置 root 密码。SSH 仅支持公钥。详见 [SD 镜像与扩容验收](image/README.md)。
+**下载并烧录**。在下载目录运行 `shasum -a 256 -c debian-13-h68k-arm64.img.xz.sha256`。校验通过后，用支持 XZ 的写卡工具把 `debian-13-h68k-arm64.img.xz` 写入整张空闲 SD 卡。写入会覆盖卡上所有数据，请先备份并确认设备。使用上面的免串口配置，或连接串口 ttyS2、1500000 8N1 设置 root 密码。详见 [SD 镜像与扩容验收](image/README.md)。
 
 也可从 Actions 下载 `h68k-sd-<提交号>`（保留 14 天），此时需先解开外层 ZIP。
 
@@ -78,7 +99,7 @@ make verify-bsp
 | 设备树 | 固定 [Armbian H68K DTS](https://github.com/armbian/build/blob/ed9bce463bcd215cc865993a57aba0e067cfaccd/patch/kernel/archive/rockchip64-6.18/dt/rk3568-hinlink-h68k.dts)，使用 Debian 同版本的 DTSI 和绑定头文件编译 |
 | 启动链 | 复用 [固定的 Armbian H68K 启动包](bootloader/armbian.json)，独立于 Debian 内核更新 |
 | 板级包 | 自建 h68k-bsp，管理设备树、启动配置生成器和升级 Hook |
-| 网络 | 使用 systemd-networkd，串口完成首次配置。首版不预设 WAN/LAN、桥接、转发、NAT 或管理面板 |
+| 网络 | 使用 systemd-networkd，支持 SSH 公钥或串口首次配置。首版不预设 WAN/LAN、桥接、转发、NAT 或管理面板 |
 
 ### 离线验证输入
 

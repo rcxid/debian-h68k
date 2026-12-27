@@ -5,6 +5,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      username:
+        description: 'SSH 用户名（提供公钥时默认 h68k，两项留空为通用镜像）'
+        required: false
+        type: string
+      authorized_keys:
+        description: 'OpenSSH 公钥（公开仓库可见，绝对不要输入私钥）'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -20,7 +29,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates git gcc make patch device-tree-compiler libdigest-sha-perl \
-            linux-source-6.12 shellcheck xz-utils python3 dpkg
+            linux-source-6.12 shellcheck xz-utils python3 dpkg openssh-client
 
       - uses: actions/checkout@v6
         with:
@@ -49,6 +58,19 @@ jobs:
           cd /usr/lib/h68k-bsp/dtb/current
           sha256sum -c SHA256SUMS
 
+      - name: Test one-time SSH setup and key-only login
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          python3 -B -m unittest discover -s tests -p test_provision.py
+          apt-get install -y --no-install-recommends openssh-server sudo
+          if ! bash tests/ssh-login.sh > /tmp/ssh-check.log 2>&1; then
+            tail -n 12 /tmp/ssh-check.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
+          echo 'SSH public-key login and passwordless sudo verified.'
       - name: Upload verified BSP
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v6
@@ -155,7 +177,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             ca-certificates git make curl python3 xz-utils libdigest-sha-perl \
             device-tree-compiler libarchive-tools fdisk util-linux cloud-guest-utils \
-            mtools dosfstools e2fsprogs diffutils
+            mtools dosfstools e2fsprogs diffutils openssh-client
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -164,6 +186,9 @@ jobs:
           name: h68k-rootfs-${{ github.sha }}
           path: output
       - name: Assemble SD image and simulate first-boot growth
+        env:
+          H68K_USERNAME: ${{ inputs.username }}
+          H68K_AUTHORIZED_KEYS: ${{ inputs.authorized_keys }}
         shell: bash
         run: |
           set -o pipefail
@@ -176,7 +201,7 @@ jobs:
       - name: Upload flashable SD image
         uses: actions/upload-artifact@v6
         with:
-          name: h68k-sd-${{ github.sha }}
+          name: ${{ inputs.authorized_keys != '' && 'h68k-personal' || 'h68k-sd' }}-${{ github.sha }}
           path: |
             output/debian-13-h68k-arm64.img.xz
             output/debian-13-h68k-arm64.img.xz.sha256
@@ -187,7 +212,10 @@ jobs:
 
   release:
     needs: image
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      inputs.username == '' && inputs.authorized_keys == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -203,7 +231,7 @@ jobs:
         run: |
           set -euo pipefail
           img=debian-13-h68k-arm64.img
-          jq -e --arg sha "$GITHUB_SHA" '.source == $sha' "$img.json"
+          jq -e --arg sha "$GITHUB_SHA" '.source == $sha and .personalized == false' "$img.json"
           sha256sum "$img.xz" | cmp - "$img.xz.sha256"
           xz -t "$img.xz"
       - name: Publish SD image to GitHub Releases
@@ -222,7 +250,7 @@ jobs:
 
           下载 .img.xz 和 .img.xz.sha256，运行 \`shasum -a 256 -c $img.xz.sha256\`，校验通过后写入整张 SD 卡。请先备份，写入会覆盖卡上的数据。
 
-          首次启动自动扩展根分区。串口 ttyS2 使用 1500000 8N1，按提示设置 root 密码。SSH 仅接受公钥。
+          首次启动前可将用户名写入 BOOT 根目录的 username.txt，将 SSH 公钥保存为 authorized_keys。开机后用该用户 SSH 登录，执行 sudo -i。无公钥时可通过串口设置 root 密码。
 
           [构建记录]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID) · [源码]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA)
           NOTES

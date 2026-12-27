@@ -22,9 +22,11 @@ make verify-rootfs
 
 ## 首次启动约定
 
-- 在可信环境连接串口 ttyS2，Linux 端使用 1500000 8N1。首次进入串口登录前需要设定本机 root 密码，然后以 root 登录。归档内 root 已锁定，没有预设密码。如果组装时已离线设置密码，首次启动会保留该密码。
+- 首选 [SSH 公钥初始化](../README.md)。首次启动时 h68k-provision.service 在 ssh.service 和 serial-getty@ttyS2.service 前检查 /boot/firmware。username.txt 可省略，默认 h68k。自定义用户名以小写字母开头，最多 31 个字符，可含小写字母、数字、下划线和短横线，不可使用 root、现有用户或同名组。
+- authorized_keys 仅接受普通 OpenSSH 公钥，每行一把，不支持带命令或来源限制的选项。推荐 Ed25519，支持 CRLF。成功后写入新用户的 ~/.ssh/authorized_keys，删除初始化标记和 BOOT 下的两个输入文件。重启不会再次导入。以后直接编辑该用户的 authorized_keys。
+- 新用户没有可用密码，通过 sudo -i 管理系统。拥有对应私钥就能获得管理员权限，首次启动前请保管好 SD 卡。没有公钥时，串口 ttyS2、1500000 8N1 可设置本机 root 密码。公钥无效时可先修正 BOOT 文件再重启。串口设密成功后不再自动导入。
 - 四个以太网口由 systemd-networkd 管理，按 eth* 和 en* 匹配，使用 DHCPv4 和 IPv6 RA。DNS 使用 systemd-resolved。没有固定 IP、转发或桥接。首次建议只接一个口，用 `networkctl` 和 `ip -br address` 确认地址。
-- SSH 主机密钥在启动 ssh.service 前由本机生成。只接受公钥，不允许密码登录。需要远程管理时，通过串口把自己的公钥写到 /root/.ssh/authorized_keys，目录和文件权限分别设为 700、600。默认不带授权密钥。
+- SSH 主机密钥在启动 ssh.service 前由本机生成。只接受公钥，不允许密码登录。通用镜像不带任何授权密钥。
 
 ## 下阶段集成
 

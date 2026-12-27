@@ -78,13 +78,33 @@ def prepare_root(root, marker, root_id, fat_id):
     runpy.run_path(str(source))["update"](root, root_id)
 
 
+def prepare_admin(root):
+    name = os.environ.get("H68K_USERNAME", "")
+    keys = os.environ.get("H68K_AUTHORIZED_KEYS", "")
+    if not name and not keys:
+        return False
+    source = Path("rootfs/overlay/usr/local/sbin/h68k-provision")
+    sd.require(source.read_bytes() == (root / "usr/local/sbin/h68k-provision").read_bytes(),
+               "rebuild rootfs")
+    admin = runpy.run_path(str(source))
+    name, keys = admin["parse"](name, keys)
+    for file in ("passwd", "group"):
+        entries = (root / "etc" / file).read_text().splitlines()
+        sd.require(not any(line.startswith(name + ":") for line in entries),
+                   f"administrator name already in {file}")
+    fw = root / "boot/firmware"
+    (fw / admin["USERFILE"]).write_text(name + "\n")
+    (fw / admin["KEYFILE"]).write_text(keys)
+    return True
+
+
 def make_filesystems(tmp, root, root_id, fat_id):
     fat, ext = tmp / "boot.fat", tmp / "root.ext4"
     fw = root / "boot/firmware"
     with fat.open("xb") as f:
         f.truncate(BOOT_SIZE)
     run("mkfs.vfat", "-F", "32", "-n", "BOOT", "-i", fat_id.replace("-", ""), fat)
-    run("mcopy", "-i", fat, "-s", fw / "extlinux", fw / "h68k", "::/")
+    run("mcopy", "-i", fat, "-s", *sorted(fw.iterdir()), "::/")
     # Keep an empty mount point in ext4, with no stale second menu.
     fw.rename(tmp / "firmware")
     fw.mkdir()
@@ -180,6 +200,7 @@ def main():
         serial = uuid.uuid4().hex[:8].upper()
         fat_id = serial[:4] + "-" + serial[4:]
         prepare_root(root, marker, root_id, fat_id)
+        personal = prepare_admin(root)
         fat, ext = make_filesystems(tmp, root, root_id, fat_id)
         check_filesystems(tmp, root, fat, ext, root_id, fat_id)
         insert(image, fat, ext)
@@ -196,7 +217,7 @@ def main():
         manifest = tmp / (NAME + ".json")
         manifest.write_text(json.dumps({
             "source": os.getenv("GITHUB_SHA", "local"),
-            "image_bytes": SIZE, "root_uuid": root_id, "fat_uuid": fat_id,
+            "personalized": personal, "image_bytes": SIZE, "root_uuid": root_id, "fat_uuid": fat_id,
             "partition_table": marker, "uboot": uboot.LOCK, "rootfs_sha256": sha(ARCHIVE),
             "kernel": next((root / "boot").glob("vmlinuz-*")).name,
             "extlinux": (tmp / "firmware/extlinux/extlinux.conf").read_text(),

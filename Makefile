@@ -25,7 +25,7 @@ source:
 		linux-source-6.12/include/uapi/linux/input-event-codes.h
 
 lint:
-	shellcheck -x scripts/*.sh packages/h68k-bsp/hook rootfs/overlay/usr/local/sbin/h68k-first-login
+	shellcheck -x scripts/*.sh tests/ssh-login.sh packages/h68k-bsp/hook rootfs/overlay/usr/local/sbin/h68k-first-login
 	@for file in scripts/*.sh; do bash -n "$$file" || exit 1; done
 
 dtb:

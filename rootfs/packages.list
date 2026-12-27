@@ -14,9 +14,11 @@ kmod
 libpam-systemd
 linux-image-arm64
 mount
+openssh-client
 openssh-server
 passwd
 python3
+sudo
 systemd-resolved
 systemd-sysv
 systemd-timesyncd

@@ -33,3 +33,17 @@ make verify-rootfs
 将归档以 root 权限解到空的 ext4 根分区，保留数字 UID/GID、文件权限、符号链接、ACL 与扩展属性。挂载 FAT32 启动分区后再写入 fstab 和 /etc/h68k/boot.conf，按 [BSP 集成说明](../packages/h68k-bsp/README.md) 生成菜单并核对分区 UUID。Rootfs 构建期间不启用 UUID 绑定，不向宿主启动分区写入任何内容。
 
 CI 的 Rootfs 任务只在 main 推送或手动选择 main 时运行，使用一次性 ARM64 容器并为 mmdebstrap 授予挂载能力。校验覆盖归档内容和软件包，板上串口、网络及 APT 内核升级仍需实测。
+
+## MT7921
+
+镜像包含 `firmware-mediatek` 和 `wireless-regdb`。构建时检查 mt7921e 模块，归档时检查 MT7961 固件、无线监管数据库及签名。未安装无线网卡的设备仍可使用有线网络。镜像不预设无线凭据。
+
+旧镜像若出现 mt7921e 加载 WIFI_RAM_CODE_MT7961_1.bin 或 WIFI_MT7961_patch_mcu_1_2_hdr.bin 失败、regulatory.db 缺失，可通过有线连接执行以下命令。安装成功后重启。
+
+```sh
+sudo apt update
+sudo apt install firmware-mediatek wireless-regdb
+sudo reboot
+```
+
+重启后用 `ip -br link` 查看无线接口，用 `sudo dmesg | grep -Ei 'mt7921|regulatory.db|MT7961'` 检查固件加载情况。加入有密码的无线网络还需配置 wpa_supplicant 或 iwd。无需重刷 SD 卡或升级 BSP。

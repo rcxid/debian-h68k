@@ -2,7 +2,7 @@
 
 项目目标是为 Hinlink H68K（RK3568）构建可直接写入 SD 卡的 Debian 13 Trixie arm64 镜像。首版只从 SD 卡启动，保留 Debian 官方内核的 APT 升级能力。eMMC 安装留到 SD 卡方案通过验收之后。
 
-**SD 卡测试镜像**使用 Debian 官方 6.12 arm64 内核、H68K 独立 DTB 和 Armbian 启动组件。首次启动尝试扩展 SD 根分区。仍需实机验证，暂不支持安装到 eMMC。
+**SD 卡测试镜像**使用 Debian 官方 6.12 arm64 内核、H68K 独立 DTB 和 Armbian 启动组件。首次启动尝试扩展 SD 根分区。已在保留 eMMC Android 的设备上验证 SD 启动，暂不支持安装到 eMMC。
 
 ## 快速开始
 
@@ -89,7 +89,10 @@ make verify-bsp
 - [x] 提交 84004b4 已在 GitHub ARM64 Runner 通过 U-Boot 和 DTB 检查。
 - [x] 构建 h68k-bsp 和内核升级 Hook，使用临时目录测试启动脚本更新与回退。
 - [x] 接入 Debian 13 Minimal 根文件系统构建、initramfs 模块检查和归档校验。
-- [ ] 在 SD 实机验证首次登录、网络、启动顺序、APT 更新和串口回退。
+- [x] sd-7-1 使用临时 boot.scr 启动后原地升级至 BSP 0.2.0，验证 SSH 登录、自动扩容和正式脚本重启。
+- [x] 同一台 H68K 上逐口接线，四个有线接口均能通过 DHCP 获取 IP。end1 实测 1 Gbps 全双工，四口 MAC 在一次热重启前后保持一致。
+- [ ] 验证双 2.5G 速率、四口并发吞吐、冷启动 MAC 稳定性、APT 跨 ABI 更新与 rollback.txt 回退。
+- [ ] [MT7921 固件与无线监管数据库](rootfs/README.md#mt7921) 已加入构建清单，待实机验证无线初始化和联网。
 - [x] 实现 `make image` 和 SD 镜像工作流，生成 IMG.XZ、校验和及清单。
 
 ## 1. 选型和版本基线
@@ -222,7 +225,7 @@ dtc -I dtb -O dts -o candidate-check.dts candidate.dtb
 - 写入前检查挂载点、目标分区 UUID、可写性、剩余空间和输入文件。按代创建独立目录，先写文件、校验散列并刷盘，最后替换启动脚本。输入不完整时保留旧启动脚本并报告失败。FAT 断电恢复仍需测试。旧内核包和 `/lib/modules/<ABI>` 也要防止被自动清理，否则只有启动文件无法完整回退。
 - 同一 6.12 系列更新复用已验证 DTB。跨系列内核先完成重新编译和板测，再切换默认项。日常通过 APT 更新，若普通 upgrade 暂缓安装依赖新 ABI 包的元包，应检查 APT 计划。使用 BOOT/rollback.txt 选择上一版，暂不承诺无人值守自动回滚。
 
-FAT 根目录的 boot.scr 通过 load 依次加载 h68k/下对应短目录中的 uInitrd、board.dtb、Image，再调用 booti。sd-7-1 临时脚本已在保留 Android 的设备上启动 Debian 6.12.122，根分区扩展至 57 GiB，四个网口均枚举。正式脚本的分代路径和回退仍需实机复测。
+FAT 根目录的 boot.scr 通过 load 依次加载 h68k/下对应短目录中的 uInitrd、board.dtb、Image，再调用 booti。sd-7-1 临时脚本已在保留 Android 的设备上启动 Debian 6.12.122，根分区扩展至 57 GiB，四个网口均枚举。升级至 BSP 0.2.0 后，实机执行 `update-initramfs -u`，Hook 自动更新 uInitrd 和 boot.scr，启动目录从 aa972e49 切换到 ba9133ec，Image 和 board.dtb 逐字节不变。重启后 SSH 恢复，根分区仍在 SD 卡上。此次测试仅涉及同一内核 ABI。
 
 固定使用显式 FDT 路径。串口参数取自 DTS 的 serial2，板测时核对 Linux 设备名。内核包更新后同时检查启动脚本、实际加载路径和运行中设备树的属性。U-Boot 可能修改 chosen、内存或 MAC 地址，运行时 FDT 的哈希不必等于磁盘文件。
 

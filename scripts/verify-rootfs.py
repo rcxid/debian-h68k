@@ -63,7 +63,11 @@ def verify():
     abi = images[0].split("vmlinuz-")[1]
     require(f"linux-image-{abi}" in packages, "kernel package missing")
     for name in (f"boot/initrd.img-{abi}", f"usr/lib/modules/{abi}/modules.dep",
-                 "usr/sbin/h68k-update-boot", "usr/lib/firmware/rtl_nic/rtl8125b-2.fw"):
+                 "usr/sbin/h68k-update-boot", "usr/lib/firmware/rtl_nic/rtl8125b-2.fw",
+                 "usr/lib/firmware/mediatek/WIFI_RAM_CODE_MT7961_1.bin",
+                 "usr/lib/firmware/mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin",
+                 "usr/lib/firmware/regulatory.db-debian",
+                 "usr/lib/firmware/regulatory.db.p7s-debian"):
         require(name in files and files[name].size, f"missing or empty: {name}")
     require(hashlib.sha256(contents[dtb]).hexdigest() == contents[dtb_dir + "/SHA256SUMS"].decode().split()[0],
             "BSP DTB checksum mismatch")

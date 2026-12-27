@@ -45,7 +45,7 @@ while read -r module; do
     }
 done < rootfs/modules
 rm "$root/tmp/initramfs.files"
-for driver in dwmac-rk stmmac stmmac-platform realtek phy-rockchip-snps-pcie3 r8169 vfat; do
+for driver in dwmac-rk stmmac stmmac-platform realtek phy-rockchip-snps-pcie3 r8169 mt7921e vfat; do
     target modinfo -k "$abi" -F filename "$driver"
 done
 target apt-get check

@@ -47,6 +47,13 @@ class SDGrowth(unittest.TestCase):
             self.assertEqual(sd.grow_partition("disk", self.marker, self.sectors, True), 100000)
             run.assert_not_called()
 
+    def test_resize_targets(self):
+        self.assertEqual(sd.resize_command("ext4", "/dev/mmcblk1p2"),
+                         ["resize2fs", "/dev/mmcblk1p2"])
+        self.assertEqual(sd.resize_command("xfs", "/dev/mmcblk1p2"), ["xfs_growfs", "-d", "/"])
+        with self.assertRaises(ValueError):
+            sd.resize_command("btrfs", "/dev/mmcblk1p2")
+
     def test_marker_absent(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(sd, "MARKER", Path(directory) / "missing"), patch.object(

@@ -30,7 +30,7 @@ make verify-rootfs
 
 ## 下阶段集成
 
-将归档以 root 权限解到空的 ext4 根分区，保留数字 UID/GID、文件权限、符号链接、ACL 与扩展属性。挂载 FAT32 启动分区后再写入 fstab 和 /etc/h68k/boot.conf，按 [BSP 集成说明](../packages/h68k-bsp/README.md) 生成菜单并核对分区 UUID。Rootfs 构建期间不启用 UUID 绑定，不向宿主启动分区写入任何内容。
+将归档以 root 权限解到空的 ext4 或 XFS 根分区，保留数字 UID/GID、文件权限、符号链接、ACL 与扩展属性。挂载 FAT32 启动分区后再写入 fstab 和 /etc/h68k/boot.conf，按 [BSP 集成说明](../packages/h68k-bsp/README.md) 生成 boot.scr并核对分区 UUID。Rootfs 构建期间不启用 UUID 绑定，不向宿主启动分区写入任何内容。
 
 CI 的 Rootfs 任务只在 main 推送或手动选择 main 时运行，使用一次性 ARM64 容器并为 mmdebstrap 授予挂载能力。校验覆盖归档内容和软件包，板上串口、网络及 APT 内核升级仍需实测。
 

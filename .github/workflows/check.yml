@@ -170,15 +170,14 @@ jobs:
     needs: [rootfs, uboot]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
-    container: debian:13-slim
     steps:
       - name: Install SD image tools
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
             ca-certificates git make curl python3 xz-utils libdigest-sha-perl \
             device-tree-compiler libarchive-tools fdisk util-linux cloud-guest-utils \
-            mtools dosfstools e2fsprogs diffutils openssh-client
+            mtools dosfstools e2fsprogs diffutils openssh-client xfsprogs
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -193,20 +192,20 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! make uboot image verify-image 2>&1 | tee /tmp/image.log; then
+          if ! sudo --preserve-env=GITHUB_SHA,H68K_USERNAME,H68K_AUTHORIZED_KEYS make uboot image verify-image 2>&1 | tee /tmp/image.log; then
             tail -n 25 /tmp/image.log | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit 1
           fi
-      - name: Upload flashable SD image
+      - name: Upload ext4 and XFS SD images
         uses: actions/upload-artifact@v6
         with:
           name: ${{ inputs.authorized_keys != '' && 'h68k-personal' || 'h68k-sd' }}-${{ github.sha }}
           path: |
-            output/debian-13-h68k-arm64.img.xz
-            output/debian-13-h68k-arm64.img.xz.sha256
-            output/debian-13-h68k-arm64.img.json
+            output/debian-13-h68k-arm64-*.img.xz
+            output/debian-13-h68k-arm64-*.img.xz.sha256
+            output/debian-13-h68k-arm64-*.img.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -235,10 +234,13 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
-          img=debian-13-h68k-arm64.img
-          jq -e --arg sha "$GITHUB_SHA" '.source == $sha and .personalized == false' "$img.json"
-          sha256sum "$img.xz" | cmp - "$img.xz.sha256"
-          xz -t "$img.xz"
+          for fs in ext4 xfs; do
+            img="debian-13-h68k-arm64-$fs.img"
+            jq -e --arg sha "$GITHUB_SHA" --arg fs "$fs" \
+              '.source == $sha and .personalized == false and .fstype == $fs' "$img.json"
+            sha256sum "$img.xz" | cmp - "$img.xz.sha256"
+            xz -t "$img.xz"
+          done
           debs=(h68k-bsp_*_arm64.deb)
           test "${#debs[@]}" -eq 1
           deb="${debs[0]}"
@@ -253,7 +255,6 @@ jobs:
         run: |
           set -euo pipefail
           tag="sd-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          img=debian-13-h68k-arm64.img
           cat > notes.md <<NOTES
           Hinlink H68K (RK3568) · Debian 13 Minimal arm64 · SD 卡测试版
 
@@ -261,7 +262,7 @@ jobs:
 
           已用临时 boot.scr 启动 sd-7-1 的用户可以下载 deb 和同名 .sha256 原地升级，无需重刷。请先阅读[升级与回退说明]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/packages/h68k-bsp/README.md)。
 
-          下载 .img.xz 和 .img.xz.sha256，运行 \`shasum -a 256 -c $img.xz.sha256\`，校验通过后写入整张 SD 卡。请先备份，写入会覆盖卡上的数据。
+          按根文件系统选择 ext4 或 XFS，只需下载一个 .img.xz 和配套的 .sha256。以 ext4 为例，运行 \`shasum -a 256 -c debian-13-h68k-arm64-ext4.img.xz.sha256\`，校验通过后写入整张 SD 卡。请先备份，写入会覆盖卡上的数据。
 
           首次启动前可将用户名写入 BOOT 根目录的 username.txt，将 SSH 公钥保存为 authorized_keys。开机后用该用户 SSH 登录，执行 sudo -i。无公钥时可通过串口设置 root 密码。
 
@@ -269,4 +270,4 @@ jobs:
           NOTES
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
             --title "H68K Debian 13 Minimal · $tag" --notes-file notes.md \
-            "$img.xz" "$img.xz.sha256" "$img.json" h68k-bsp_*_arm64.deb{,.sha256} | tee -a "$GITHUB_STEP_SUMMARY"
+            debian-13-h68k-arm64-{ext4,xfs}.img.{xz,xz.sha256,json} h68k-bsp_*_arm64.deb{,.sha256} | tee -a "$GITHUB_STEP_SUMMARY"

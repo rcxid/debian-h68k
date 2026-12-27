@@ -26,4 +26,5 @@ systemd-timesyncd
 udev
 util-linux
 wireless-regdb
+xfsprogs
 zstd

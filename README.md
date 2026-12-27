@@ -31,11 +31,11 @@ sudo -i
 
 ### 镜像下载与自动发布
 
-从 [GitHub Releases](https://github.com/rcxid/debian-h68k/releases) 的最新测试版 Assets 下载 `debian-13-h68k-arm64.img.xz` 和同名 `.sha256` 文件。配套的 `.img.json` 记录源码提交、内核和分区信息。请勿选择 GitHub 自动生成的 Source code 压缩包。
+从 [GitHub Releases](https://github.com/rcxid/debian-h68k/releases) 的双镜像测试版 Assets 任选一个版本。建议优先使用已在旧版实机验证过的 ext4，XFS 待板测。两者共用 FAT32 启动方案和 BSP，根分区格式不同。XFS 版下载 `debian-13-h68k-arm64-xfs.img.xz`，下文校验和写卡时将文件名中的 ext4 换为 xfs。ext4 版下载 `debian-13-h68k-arm64-ext4.img.xz` 和同名 `.sha256` 文件。配套的 `.img.json` 记录源码提交、内核和分区信息。请勿选择 GitHub 自动生成的 Source code 压缩包。
 
 打开 [H68K Debian 13 工作流](https://github.com/rcxid/debian-h68k/actions/workflows/check.yml)，选择 main 上成功的运行，或选择 **Run workflow → main**。main 推送和手动运行会生成 SD 镜像，拉取请求仅检查 DTB、BSP、扩容保护和 U-Boot。main 的通用镜像成功打包后，工作流会复核提交号、SHA-256 和 XZ 完整性，随后自动发布预发布版。标签格式为 `sd-<运行编号>-<尝试次数>`，重跑不会覆盖旧版。
 
-**下载并烧录**。在下载目录运行 `shasum -a 256 -c debian-13-h68k-arm64.img.xz.sha256`。校验通过后，用支持 XZ 的写卡工具把 `debian-13-h68k-arm64.img.xz` 写入整张空闲 SD 卡。写入会覆盖卡上所有数据，请先备份并确认设备。使用上面的免串口配置，或连接串口 ttyS2、1500000 8N1 设置 root 密码。详见 [SD 镜像与扩容验收](image/README.md)。
+**下载并烧录**。在下载目录运行 `shasum -a 256 -c debian-13-h68k-arm64-ext4.img.xz.sha256`。校验通过后，用支持 XZ 的写卡工具把 `debian-13-h68k-arm64-ext4.img.xz` 写入整张空闲 SD 卡。写入会覆盖卡上所有数据，请先备份并确认设备。使用上面的免串口配置，或连接串口 ttyS2、1500000 8N1 设置 root 密码。详见 [SD 镜像与扩容验收](image/README.md)。
 
 也可从 Actions 下载 `h68k-sd-<提交号>`（保留 14 天），此时需先解开外层 ZIP。
 
@@ -69,11 +69,11 @@ make verify-bsp
 | `make verify` | 使用 fdtget 重新检查 output/rk3568-hinlink-h68k.dtb |
 | `make uboot` | 下载并校验固定版本的 Armbian H68K 启动包，提取到 output/uboot/ |
 | `make verify-uboot` | 离线复核 FIT、boot.scr 环境和 SD 布局，运行异常输入测试 |
-| `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.2.0_arm64.deb |
+| `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.3.0_arm64.deb |
 | `make verify-bsp` | 解包测试升级、回退与失败保护，需要先运行 make bsp |
 | `sudo make rootfs` | 在原生 ARM64 Debian 13 上使用已生成的 BSP 构建根文件系统，另需 mmdebstrap 等工具 |
 | `make verify-rootfs` | 校验压缩归档、软件包清单和启动所需文件 |
-| `sudo make image` | 基于已构建的 Rootfs 和 U-Boot 组装镜像、校验并模拟扩容 |
+| `sudo make image` | 基于已构建的 Rootfs 和 U-Boot 组装 ext4 和 XFS 两个镜像、分别校验并模拟扩容 |
 | `make verify-image` | 检查镜像 SHA-256 和 XZ 完整性 |
 
 详见 [U-Boot 启动链与 SD 布局](bootloader/README.md) 和 [BSP 安装与升级](packages/h68k-bsp/README.md)。
@@ -213,8 +213,8 @@ dtc -I dtb -O dts -o candidate-check.dts candidate.dtb
 
 1. 使用 Linux 构建环境。macOS 上用 Linux 虚拟机或具备所需块设备能力的容器。首选原生 arm64，跨架构构建需准备 QEMU 用户态模拟。后续将下载、设备树、启动组件、根文件系统、BSP、镜像组装和验收拆成独立步骤。
 2. GPT 分区，首分区从 16 MiB 开始。以实际 U-Boot 打包方式核对各段偏移、长度及 GPT 边界。参考 Armbian 的 `radxa-e25-rk3568_defconfig` 和 `spl-blobs`，还需核对板级补丁及 extlinux 扫描顺序。确认 U-Boot 能加载 Debian arm64 内核的实际压缩格式，必要时在同步阶段生成可启动 Image。
-3. 第一分区 FAT32 挂载到 `/boot/firmware`，大小为 512 MiB，用两套内核、initramfs、DTB 和一次更新的临时文件实测容量。第二分区 ext4 挂载到 `/`，Debian 自主管理其中的 `/boot`。fstab 和内核根参数使用 UUID，不能依赖 mmcblk 编号。首次扩容只允许操作已确认属于启动 SD 卡的根分区。
-4. SD 卡对应 sdmmc0，DTS 中别名为 mmc1。sdhci 对应 eMMC，首版不写入 eMMC 或 SPI。检查 `lsinitramfs` 输出，确保包含 SD 控制器、供电、GPIO、I2C、ext4 和依赖。已查到 MMC_DW_ROCKCHIP、MMC_DW、GPIO_ROCKCHIP、I2C_RK3X、REGULATOR_RK808、REGULATOR_FIXED_VOLTAGE、EXT4_FS 均为模块。必要时在 initramfs-tools 显式添加模块。不能假设构建机的硬件探测结果适用于目标板。
+3. 第一分区 FAT32 挂载到 `/boot/firmware`，大小为 512 MiB，用两套内核、initramfs、DTB 和一次更新的临时文件实测容量。第二分区 ext4 或 XFS 挂载到 `/`，Debian 自主管理其中的 `/boot`。fstab 和内核根参数使用 UUID，不能依赖 mmcblk 编号。首次扩容只允许操作已确认属于启动 SD 卡的根分区。
+4. SD 卡对应 sdmmc0，DTS 中别名为 mmc1。sdhci 对应 eMMC，首版不写入 eMMC 或 SPI。检查 `lsinitramfs` 输出，确保包含 SD 控制器、供电、GPIO、I2C、ext4、XFS 和依赖。已查到 MMC_DW_ROCKCHIP、MMC_DW、GPIO_ROCKCHIP、I2C_RK3X、REGULATOR_RK808、REGULATOR_FIXED_VOLTAGE、EXT4_FS 均为模块。必要时在 initramfs-tools 显式添加模块。不能假设构建机的硬件探测结果适用于目标板。
 5. 输出压缩镜像、SHA-256、BSP deb 和版本清单。投产前验证镜像分区、引导文件、软件源、串口登录和首次启动凭据策略。测试工具放入单独的调试镜像或按需安装。
 
 ### DTB 所有权和回退

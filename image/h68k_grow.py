@@ -66,6 +66,11 @@ def grow_partition(disk, marker, sectors, online):
     return after["partitions"][1]["size"]
 
 
+def resize_command(fs, device, mountpoint="/"):
+    require(fs in ("ext4", "xfs"), "unsupported root filesystem")
+    return ["xfs_growfs", "-d", mountpoint] if fs == "xfs" else ["resize2fs", device]
+
+
 def main():
     if not MARKER.exists():
         return
@@ -74,7 +79,9 @@ def main():
     boot = mounted_block("/boot/firmware")
     disk = sd_device(root.name, boot.name, (root.parent / "device/type").read_text().strip())
     root_uuid, boot_uuid = Path("/etc/h68k/boot.conf").read_text().splitlines()
-    for path, fs, uuid in (("/", "ext4", root_uuid), ("/boot/firmware", "vfat", boot_uuid)):
+    fstype = marker.get("fstype", "ext4")
+    command = resize_command(fstype, "/dev/" + root.name)
+    for path, fs, uuid in (("/", fstype, root_uuid), ("/boot/firmware", "vfat", boot_uuid)):
         require(read("findmnt", "-rn", "-M", path, "-t", fs, "-O", "rw", "-o", "UUID")
                 == uuid, f"wrong mount: {path}")
     pt = table(disk)
@@ -86,7 +93,7 @@ def main():
                 int((device / "size").read_text()) == part["size"], "kernel/GPT mismatch")
     size = grow_partition(disk, marker, sectors, online=True)
     require(int((root / "size").read_text()) == size, "partition refresh pending, reboot")
-    subprocess.run(["resize2fs", "/dev/" + root.name], check=True)
+    subprocess.run(command, check=True)
     os.sync()
     MARKER.unlink()
     print(f"H68K: expanded {root.name} to {size} sectors")

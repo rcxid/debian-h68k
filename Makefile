@@ -68,5 +68,7 @@ image: verify-uboot verify-rootfs test-growth
 	python3 -B scripts/build-image.py
 
 verify-image:
-	cd output && shasum -a 256 -c debian-13-h68k-arm64.img.xz.sha256
-	xz -t output/debian-13-h68k-arm64.img.xz
+	set -e; cd output; for fs in ext4 xfs; do \
+		img=debian-13-h68k-arm64-$$fs.img; \
+		shasum -a 256 -c "$$img.xz.sha256"; xz -t "$$img.xz"; test -s "$$img.json"; \
+	done

@@ -104,6 +104,19 @@ class BootPackage(unittest.TestCase):
         self.assertIn("root=UUID=" + UUID, self.payload(self.menu, 6))
         self.assertEqual(self.dtbs()[0].read_bytes(), self.dtb.read_bytes())
 
+    def test_xfs_upgrade(self):
+        self.menu.unlink()
+        self.bsp.update(self.root, UUID, fs="xfs")
+        self.kernel(NEW)
+        self.bsp.update(self.root, UUID, NEW, fs="xfs")
+        self.assertIn("rootfstype=xfs ", self.payload(self.menu, 6))
+        slots = self.bsp.read_slots(self.menu.read_bytes(), UUID, "xfs")
+        self.assertEqual(list(slots), [NEW, OLD])
+        with self.assertRaises(ValueError):
+            self.sync()
+        with self.assertRaises(ValueError):
+            self.bsp.update(self.root, UUID, fs="invalid")
+
     def test_upgrade_and_fallback(self):
         first = self.dtbs()[0]
         self.kernel(NEW)

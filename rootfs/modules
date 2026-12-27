@@ -8,3 +8,4 @@ dw_mmc
 dw_mmc-pltfm
 dw_mmc-rockchip
 ext4
+xfs

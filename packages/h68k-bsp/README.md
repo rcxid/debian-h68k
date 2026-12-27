@@ -1,4 +1,4 @@
-# h68k-bsp 0.2.0
+# h68k-bsp 0.3.0
 
 适用于本项目的 Debian 13 arm64、6.12 内核和独立 FAT 启动分区。包里只有板级 DTB、校验清单、同步程序和 Hook。安装过程不写 U-Boot、分区表或 eMMC。与 u-boot-menu、flash-kernel 冲突，请勿直接安装到其他板子的系统。
 
@@ -8,8 +8,8 @@
 
 ```sh
 lsblk -f
-sha256sum -c h68k-bsp_0.2.0_arm64.deb.sha256
-sudo apt install ./h68k-bsp_0.2.0_arm64.deb
+sha256sum -c h68k-bsp_0.3.0_arm64.deb.sha256
+sudo apt install ./h68k-bsp_0.3.0_arm64.deb
 sudo h68k-update-boot
 sudo ls -l /boot/firmware/{boot.scr,sd71.scr}
 sudo reboot
@@ -24,8 +24,8 @@ sudo reboot
 ## 镜像集成
 
 1. 在项目根目录运行 `make bsp` 和 `make verify-bsp`。目标系统中安装 linux-image-arm64、initramfs-tools 和构建出的本地 deb。先不要创建 /etc/h68k/boot.conf，这样构建根文件系统时各个 Hook 不会碰宿主的启动目录。
-2. 将目标 ext4 根分区和 FAT32 启动分区分别挂到目标系统的 / 和 /boot/firmware，按 UUID 写好 fstab。确保目标环境的 findmnt 能读出两个实际挂载点的 UUID，准备好内核、modules.dep 和 initramfs。
-3. 镜像组装器在目标系统创建 /etc/h68k/boot.conf，第一行写目标 ext4 UUID，第二行写大写的 FAT UUID。均为裸值，不加 UUID= 前缀。以下仅示意格式。
+2. 将目标 ext4 或 XFS 根分区和 FAT32 启动分区分别挂到目标系统的 / 和 /boot/firmware，按 UUID 写好 fstab。确保目标环境的 findmnt 能读出两个实际挂载点的 UUID，准备好内核、modules.dep 和 initramfs。
+3. 镜像组装器在目标系统创建 /etc/h68k/boot.conf，第一行写根文件系统 UUID，第二行写大写的 FAT UUID。均为裸值，不加 UUID= 前缀。以下仅示意格式。
 
 ```text
 11111111-2222-3333-4444-555555555555
@@ -35,6 +35,8 @@ sudo reboot
 4. 在目标系统以 root 运行 `h68k-update-boot` 完成首次同步。核对 /boot/firmware/boot.scr 和各代文件，确认 root=UUID、Image、uInitrd、board.dtb 均指向本卡。配置缺失时自动 Hook 会跳过，手动命令会报错。配置错误、挂载缺失或只读时停止。镜像复制后若重新生成 UUID，需要一起更新 fstab、boot.conf 并重新生成启动脚本（需先备份并移走旧 boot.scr）。
 
 ## 更新行为
+
+BSP 0.3.0 通过 findmnt 读取实际根文件系统类型，仅接受 ext4 和 XFS，并在 boot.scr 中写入对应 rootfstype。两行 boot.conf 格式保持不变。安装 BSP 不会转换已有根分区的格式。
 
 - Debian 的 /etc/kernel/postinst.d、/etc/kernel/postrm.d、/etc/initramfs/post-update.d 和 BSP 的 postinst 共用同一程序和 /run 下的锁。安装或重建 initramfs 时校验传入的 ABI。首版拒绝未适配的系列和非原始 ARM64 Image。报错会让相应的软件包配置失败，修复原因后再执行 `dpkg --configure -a`。
 - 按 dpkg 版本顺序选择最多两个已安装的 6.12 arm64 内核。每个启动项都显式加载自己目录下的 H68K DTB。新内核只使用 /usr/lib/h68k-bsp/dtb/current 下校验通过的 DTB，不读取 Debian 内核的同名 DTB。升级 BSP 时保留上一内核启动项原先的 DTB。

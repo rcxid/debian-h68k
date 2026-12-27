@@ -45,14 +45,15 @@ def mount_uuid(path, fs):
         text=True).strip()
 
 
-def check_mounts(config):
+def check_mounts(config, fs="ext4"):
+    require(fs in ("ext4", "xfs"), "unsupported root filesystem")
     lines = config.read_text().splitlines()
     require(len(lines) == 2, "expected root UUID and FAT UUID on separate lines")
     root, fat = lines
     require(re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", root),
             "invalid root UUID")
     require(re.fullmatch(r"[0-9A-F]{4}-[0-9A-F]{4}", fat), "invalid FAT UUID")
-    require(mount_uuid("/", "ext4") == root, "wrong root filesystem")
+    require(mount_uuid("/", fs) == root, "wrong root filesystem")
     require(mount_uuid("/boot/firmware", "vfat") == fat, "wrong boot filesystem")
     check_sd()
     return root
@@ -162,10 +163,11 @@ def attempt(tag):
             "    fi\n  fi\nfi\n")
 
 
-def script(uuid, slots):
+def script(uuid, slots, fs="ext4"):
+    require(fs in ("ext4", "xfs"), "unsupported root filesystem")
     tags = list(slots.values())
     text = HEADER + "".join(f"# slot {abi} {tag}\n" for abi, tag in slots.items())
-    text += (f'setenv bootargs "root=UUID={uuid} rootwait rw rootfstype=ext4 '
+    text += (f'setenv bootargs "root=UUID={uuid} rootwait rw rootfstype={fs} '
              'console=tty1 console=ttyS2,1500000n8 loglevel=7"\n')
     if len(tags) == 2:
         text += f"if load {DEVICE} ${{ramdisk_addr_r}} rollback.txt 1; then\n"
@@ -174,15 +176,16 @@ def script(uuid, slots):
     return legacy(text.encode(), 6)
 
 
-def read_slots(data, uuid):
+def read_slots(data, uuid, fs="ext4"):
     text = data[72:].decode("ascii", errors="replace")
     slots = dict(re.findall(rf"^# slot ({ABI}) ([0-9a-f]{{64}})$", text, re.M))
-    require(1 <= len(slots) <= 2 and script(uuid, slots) == data,
+    require(1 <= len(slots) <= 2 and script(uuid, slots, fs) == data,
             "unmanaged or damaged boot.scr")
     return slots
 
 
-def update(root, uuid, expected=None):
+def update(root, uuid, expected=None, fs="ext4"):
+    require(fs in ("ext4", "xfs"), "unsupported root filesystem")
     boot = root / "boot"
     fw = boot / "firmware"
     base = fw / "h68k"
@@ -202,7 +205,7 @@ def update(root, uuid, expected=None):
             require(not backup.exists() or digest(backup) == PROBE, "sd71.scr already exists")
             publish(backup, menu.read_bytes())
         else:
-            old = read_slots(menu.read_bytes(), uuid)
+            old = read_slots(menu.read_bytes(), uuid, fs)
 
     versions = [p.name[8:] for p in boot.glob("vmlinuz-*")
                 if re.fullmatch(ABI, p.name[8:])]
@@ -231,7 +234,7 @@ def update(root, uuid, expected=None):
         rules += f'  "^linux-image-{literal}$";\n'
     publish(root / "etc/apt/apt.conf.d/99h68k-kernels",
             "APT::NeverAutoRemove {\n" + rules + "};\n")
-    publish(menu, script(uuid, slots))
+    publish(menu, script(uuid, slots, fs))
     if ext.exists():
         ext.rename(ext.with_suffix(".old"))
         sync_dir(ext.parent)
@@ -245,8 +248,10 @@ def update(root, uuid, expected=None):
 def main():
     with open("/run/h68k-update-boot.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        uuid = check_mounts(Path("/etc/h68k/boot.conf"))
-        update(Path("/"), uuid, sys.argv[1] if len(sys.argv) > 1 else None)
+        fs = subprocess.check_output(["findmnt", "-rn", "-M", "/", "-o", "FSTYPE"],
+                                     text=True).strip()
+        uuid = check_mounts(Path("/etc/h68k/boot.conf"), fs)
+        update(Path("/"), uuid, sys.argv[1] if len(sys.argv) > 1 else None, fs=fs)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
-"""Assemble and exercise a Rockchip SD image using regular files only."""
+"""Assemble and exercise a Rockchip SD image from temporary partition files."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -15,7 +16,6 @@ import uboot
 sys.path.insert(0, str(Path("image").resolve()))
 import h68k_grow as sd
 
-NAME = "debian-13-h68k-arm64.img"
 MIB = 1024 * 1024
 SIZE = 3584 * MIB
 ROOT_SIZE = SIZE - sd.ROOT_LBA * sd.SECTOR - MIB
@@ -56,8 +56,9 @@ def prepare_root(root, marker, root_id, fat_id):
     root.mkdir()
     run("tar", "--numeric-owner", "--acls", "--xattrs", "--xattrs-include=*",
         "--exclude=./dev/*", "-xJf", ARCHIVE, "-C", root)
+    fstype = marker["fstype"]
     (root / "etc/fstab").write_text(
-        f"UUID={root_id} / ext4 defaults,noatime 0 1\n"
+        f"UUID={root_id} / {fstype} defaults,noatime 0 {int(fstype == 'ext4')}\n"
         f"UUID={fat_id} /boot/firmware vfat defaults,umask=0077 0 2\n")
     (root / "etc/h68k/boot.conf").write_text(f"{root_id}\n{fat_id}\n")
     (root / "var/lib/h68k/grow-root.json").write_text(json.dumps(marker) + "\n")
@@ -69,13 +70,13 @@ def prepare_root(root, marker, root_id, fat_id):
     wants = units / "multi-user.target.wants"
     wants.mkdir(exist_ok=True)
     (wants / service).symlink_to("../" + service)
-    for command in ("growpart", "resize2fs", "sfdisk", "partx"):
+    for command in ("growpart", "resize2fs", "xfs_growfs", "sfdisk", "partx"):
         sd.require(any((root / d / command).is_file() for d in ("usr/bin", "usr/sbin")),
                    f"missing growth tool: {command}")
     # Use the same script generator as the installed APT hooks. No chroot or mount.
     source = Path("packages/h68k-bsp/update_boot.py")
     sd.require(sha(source) == sha(root / "usr/sbin/h68k-update-boot"), "rebuild BSP and rootfs")
-    runpy.run_path(str(source))["update"](root, root_id)
+    runpy.run_path(str(source))["update"](root, root_id, fs=fstype)
 
 
 def prepare_admin(root):
@@ -98,29 +99,49 @@ def prepare_admin(root):
     return True
 
 
-def make_filesystems(tmp, root, root_id, fat_id):
-    fat, ext = tmp / "boot.fat", tmp / "root.ext4"
+@contextmanager
+def mount_xfs(partition, mode="rw"):
+    # Keep the mount outside the recursively cleaned build tree.
+    target = Path(tempfile.mkdtemp(prefix="h68k-xfs-"))
+    try:
+        run("mount", "-t", "xfs", "-o", f"loop,nodev,nosuid,noexec,{mode}", partition, target)
+        try:
+            yield target
+        finally:
+            run("umount", target)
+    finally:
+        if not target.is_mount():
+            target.rmdir()
+
+
+def make_filesystems(tmp, root, root_id, fat_id, fstype):
+    fat, partition = tmp / "boot.fat", tmp / f"root.{fstype}"
     fw = root / "boot/firmware"
     with fat.open("xb") as f:
         f.truncate(BOOT_SIZE)
     run("mkfs.vfat", "-F", "32", "-n", "BOOT", "-i", fat_id.replace("-", ""), fat)
     run("mcopy", "-i", fat, "-s", *sorted(fw.iterdir()), "::/")
-    # Keep an empty mount point in ext4, with no stale second script.
+    # Keep an empty mount point in the root filesystem, with no stale second script.
     fw.rename(tmp / "firmware")
     fw.mkdir()
-    with ext.open("xb") as f:
+    with partition.open("xb") as f:
         f.truncate(ROOT_SIZE)
-    run("mkfs.ext4", "-q", "-m", "1", "-L", "rootfs", "-U", root_id, "-d", root, ext)
-    return fat, ext
+    if fstype == "xfs":
+        run("mkfs.xfs", "-q", "-L", "rootfs", "-m", f"uuid={root_id}", partition)
+        with mount_xfs(partition) as target:
+            run("cp", "-a", str(root) + "/.", target)
+    else:
+        run("mkfs.ext4", "-q", "-m", "1", "-L", "rootfs", "-U", root_id, "-d", root, partition)
+    return fat, partition
 
 
-def insert(image, fat, ext):
+def insert(image, fat, partition):
     sd.require(uboot.LOCK["first_partition_lba"] == sd.BOOT_LBA, "inconsistent boot LBA")
     with image.open("r+b") as disk:
         for name, info in uboot.LOCK["files"].items():
             disk.seek(info["lba"] * sd.SECTOR)
             disk.write((uboot.OUT / name).read_bytes())
-        for lba, fs, size in ((sd.BOOT_LBA, fat, BOOT_SIZE), (sd.ROOT_LBA, ext, ROOT_SIZE)):
+        for lba, fs, size in ((sd.BOOT_LBA, fat, BOOT_SIZE), (sd.ROOT_LBA, partition, ROOT_SIZE)):
             sd.require(fs.stat().st_size == size, "partition length mismatch")
             disk.seek(lba * sd.SECTOR)
             with fs.open("rb") as src:
@@ -137,15 +158,20 @@ def check_loaders(image):
             sd.require(hashlib.sha256(data).hexdigest() == info["sha256"], f"bad {name}")
 
 
-def check_filesystems(tmp, root, fat, ext, root_id, fat_id):
-    for fs, expected in ((fat, fat_id), (ext, root_id)):
+def check_filesystems(tmp, root, fat, partition, root_id, fat_id, fstype):
+    for fs, expected in ((fat, fat_id), (partition, root_id)):
         sd.require(sd.read("blkid", "-p", "-s", "UUID", "-o", "value", fs) == expected,
                    f"wrong UUID on {fs}")
     run("fsck.fat", "-n", fat)
-    run("e2fsck", "-fn", ext)
+    sd.require(sd.read("blkid", "-p", "-s", "TYPE", "-o", "value", partition) == fstype,
+               "wrong root filesystem type")
+    if fstype == "xfs":
+        run("xfs_repair", "-n", "-f", partition)
+    else:
+        run("e2fsck", "-fn", partition)
     fw = tmp / "firmware"
     bsp = runpy.run_path("packages/h68k-bsp/update_boot.py")
-    slots = bsp["read_slots"]((fw / "boot.scr").read_bytes(), root_id)
+    slots = bsp["read_slots"]((fw / "boot.scr").read_bytes(), root_id, fstype)
     sd.require(len(slots) == 1 and not (fw / "extlinux/extlinux.conf").exists(),
                "unexpected boot configuration")
     for abi, tag in slots.items():
@@ -161,13 +187,19 @@ def check_filesystems(tmp, root, fat, ext, root_id, fat_id):
             copy = tmp / "readback"
             run("mcopy", "-o", "-i", fat, "::/" + str(src.relative_to(fw)), copy)
             sd.require(sha(copy) == sha(src), f"bad FAT data: {src}")
-    for path in ("etc/fstab", "etc/h68k/boot.conf", "var/lib/h68k/grow-root.json",
-                 "usr/local/sbin/h68k-grow-root", "etc/systemd/system/h68k-grow-root.service"):
-        data = subprocess.check_output(["debugfs", "-R", "cat /" + path, ext])
-        sd.require(data == (root / path).read_bytes(), f"bad ext4 data: {path}")
+    paths = ("etc/fstab", "etc/h68k/boot.conf", "var/lib/h68k/grow-root.json",
+             "usr/local/sbin/h68k-grow-root", "etc/systemd/system/h68k-grow-root.service")
+    if fstype == "xfs":
+        with mount_xfs(partition, "ro") as target:
+            for path in paths:
+                run("cmp", target / path, root / path)
+    else:
+        for path in paths:
+            data = subprocess.check_output(["debugfs", "-R", "cat /" + path, partition])
+            sd.require(data == (root / path).read_bytes(), f"bad ext4 data: {path}")
 
 
-def simulate_growth(image, ext, marker):
+def simulate_growth(image, partition, marker):
     # Only run on the disposable uncompressed file after the release is sealed.
     larger = SIZE + 512 * MIB
     with image.open("r+b") as disk:
@@ -179,12 +211,21 @@ def simulate_growth(image, ext, marker):
                "second run changed geometry")
     run("sfdisk", "--verify", image)
     check_loaders(image)
-    with ext.open("r+b") as f:
+    with partition.open("r+b") as f:
         f.truncate(count * sd.SECTOR)
-    run("e2fsck", "-fp", ext)
-    run("resize2fs", ext)
-    run("e2fsck", "-fn", ext)
-    stats = sd.read("dumpe2fs", "-h", ext)
+    if marker["fstype"] == "xfs":
+        with mount_xfs(partition) as target:
+            before = os.statvfs(target).f_blocks
+            run(*sd.resize_command("xfs", None, target))
+            stats = os.statvfs(target)
+            sd.require(stats.f_blocks > before and stats.f_blocks * stats.f_frsize > ROOT_SIZE,
+                       "XFS did not grow")
+        run("xfs_repair", "-n", "-f", partition)
+        return
+    run("e2fsck", "-fp", partition)
+    run("resize2fs", partition)
+    run("e2fsck", "-fn", partition)
+    stats = sd.read("dumpe2fs", "-h", partition)
     values = dict(line.split(":", 1) for line in stats.splitlines() if ":" in line)
     block = int(values["Block size"])
     used = block * int(values["Block count"])
@@ -192,41 +233,43 @@ def simulate_growth(image, ext, marker):
     print("SD growth simulation passed", flush=True)
 
 
-def main():
+def build(fstype):
+    image_name = f"debian-13-h68k-arm64-{fstype}.img"
     sd.require(os.geteuid() == 0 and sys.platform == "linux", "use a Linux build host as root")
     os.environ["LC_ALL"] = "C"
     Path("work").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="work") as directory:
         tmp = Path(directory).resolve()
-        root, image = tmp / "root", tmp / NAME
+        root, image = tmp / "root", tmp / image_name
         marker = create_gpt(image)
+        marker["fstype"] = fstype
         root_id = str(uuid.uuid4())
         serial = uuid.uuid4().hex[:8].upper()
         fat_id = serial[:4] + "-" + serial[4:]
         prepare_root(root, marker, root_id, fat_id)
         personal = prepare_admin(root)
-        fat, ext = make_filesystems(tmp, root, root_id, fat_id)
-        check_filesystems(tmp, root, fat, ext, root_id, fat_id)
-        insert(image, fat, ext)
+        fat, partition = make_filesystems(tmp, root, root_id, fat_id, fstype)
+        check_filesystems(tmp, root, fat, partition, root_id, fat_id, fstype)
+        insert(image, fat, partition)
         run("sfdisk", "--verify", image)
         check_loaders(image)
-        for lba, fs in ((sd.BOOT_LBA, fat), (sd.ROOT_LBA, ext)):
+        for lba, fs in ((sd.BOOT_LBA, fat), (sd.ROOT_LBA, partition)):
             run("cmp", "-n", str(fs.stat().st_size), fs, image, "0", str(lba * sd.SECTOR))
-        xz = tmp / (NAME + ".xz")
+        xz = tmp / (image_name + ".xz")
         with xz.open("xb") as stream:
             run("xz", "-T2", "-3", "-c", image, stdout=stream)
         with subprocess.Popen(["xz", "-dc", xz], stdout=subprocess.PIPE) as proc:
             sd.require(hashlib.file_digest(proc.stdout, "sha256").hexdigest() == sha(image)
                        and proc.wait() == 0, "compressed image mismatch")
-        manifest = tmp / (NAME + ".json")
+        manifest = tmp / (image_name + ".json")
         manifest.write_text(json.dumps({
             "source": os.getenv("GITHUB_SHA", "local"),
-            "personalized": personal, "image_bytes": SIZE, "root_uuid": root_id, "fat_uuid": fat_id,
+            "fstype": fstype, "personalized": personal, "image_bytes": SIZE, "root_uuid": root_id, "fat_uuid": fat_id,
             "partition_table": marker, "uboot": uboot.LOCK, "rootfs_sha256": sha(ARCHIVE),
             "kernel": next((root / "boot").glob("vmlinuz-*")).name,
             "boot_script": (tmp / "firmware/boot.scr").read_bytes()[72:].decode(),
         }, indent=2) + "\n")
-        simulate_growth(image, ext, marker)
+        simulate_growth(image, partition, marker)
         checksum = tmp / (xz.name + ".sha256")
         checksum.write_text(f"{sha(xz)}  {xz.name}\n")
         for path in (xz, checksum, manifest):
@@ -235,4 +278,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    for variant in ("ext4", "xfs"):
+        build(variant)

@@ -1,5 +1,7 @@
 """Exercise the actual installed BSP files without mounting or writing devices."""
 import hashlib
+import struct
+import zlib
 import importlib.machinery
 import importlib.util
 import os
@@ -35,7 +37,7 @@ class BootPackage(unittest.TestCase):
         self.fat.mkdir(parents=True)
         self.apt = self.root / "etc/apt/apt.conf.d/99h68k-kernels"
         self.apt.parent.mkdir(parents=True)
-        self.menu = self.fat / "extlinux/extlinux.conf"
+        self.menu = self.fat / "boot.scr"
         self.dtb = self.root / "usr/lib/h68k-bsp/dtb/current" / self.bsp.DTB
         self.kernel(OLD)
         self.sync()
@@ -51,8 +53,47 @@ class BootPackage(unittest.TestCase):
         self.bsp.update(self.root, UUID)
 
     def dtbs(self):
-        paths = re.findall(r"^    FDT /(.+)$", self.menu.read_text(), re.M)
-        return [self.fat / path for path in paths]
+        slots = self.bsp.read_slots(self.menu.read_bytes(), UUID)
+        return [self.fat / "h68k" / tag[:8] / "board.dtb" for tag in slots.values()]
+
+    def payload(self, path, kind):
+        data = path.read_bytes()
+        magic, crc, _, size, _, _, checksum, osid, arch, typ, comp = struct.unpack(
+            ">7I4B", data[:32])
+        self.assertEqual((magic, osid, arch, typ, comp),
+                         (0x27051956, 5, 2 if kind == 6 else 22, kind, 0))
+        self.assertEqual(crc, zlib.crc32(data[:4] + bytes(4) + data[8:64]))
+        self.assertEqual(size, len(data) - 64)
+        self.assertEqual(checksum, zlib.crc32(data[64:]))
+        if kind == 6:
+            self.assertEqual(struct.unpack(">II", data[64:72]), (size - 8, 0))
+            return data[72:].decode()
+        return data[64:]
+
+    def test_migrate(self):
+        ext = self.fat / "extlinux/extlinux.conf"
+        ext.parent.mkdir()
+        ext.write_text(self.bsp.HEADER + "DEFAULT current\n")
+        self.menu.write_bytes(b"test probe")
+        with patch.object(self.bsp, "PROBE", self.bsp.digest(self.menu)):
+            self.bsp.update(self.root, "9580a134-4dec-49ed-a68a-fd32fde53c2a")
+        self.assertFalse(ext.exists())
+        self.assertTrue(ext.with_suffix(".old").exists())
+        self.assertEqual((self.fat / "sd71.scr").read_bytes(), b"test probe")
+        self.assertNotIn("fatwrite", self.payload(self.menu, 6))
+
+    def test_sd_only(self):
+        disk = self.root / "disk"
+        (disk / "device").mkdir(parents=True)
+        for i in ("1", "2"):
+            (disk / i).mkdir()
+            (disk / i / "partition").write_text(i)
+        with patch.object(subprocess, "check_output", side_effect=["2", "1"] * 2):
+            (disk / "device/type").write_text("SD")
+            self.bsp.check_sd(disk)
+            (disk / "device/type").write_text("MMC")
+            with self.assertRaisesRegex(ValueError, "same SD"):
+                self.bsp.check_sd(disk)
 
     def test_installed_hooks_and_noop(self):
         for hook in ("kernel/postinst.d", "kernel/postrm.d", "initramfs/post-update.d"):
@@ -60,7 +101,7 @@ class BootPackage(unittest.TestCase):
         before = self.menu.stat().st_ino
         self.sync()
         self.assertEqual(before, self.menu.stat().st_ino)
-        self.assertIn("root=UUID=" + UUID, self.menu.read_text())
+        self.assertIn("root=UUID=" + UUID, self.payload(self.menu, 6))
         self.assertEqual(self.dtbs()[0].read_bytes(), self.dtb.read_bytes())
 
     def test_upgrade_and_fallback(self):
@@ -70,8 +111,12 @@ class BootPackage(unittest.TestCase):
         self.sync()
         current, fallback = self.dtbs()
         self.assertEqual(fallback, first)
-        self.assertIn(NEW, str(current))
-        self.assertNotIn("6.18", self.menu.read_text())
+        cmd = self.payload(self.menu, 6)
+        self.assertIn(NEW, cmd)
+        self.assertIn("rollback.txt 1", cmd)
+        self.assertLess(cmd.index(fallback.parent.name + "/Image"),
+                        cmd.index(current.parent.name + "/Image"))
+        self.assertNotIn("6.18", self.payload(self.menu, 6))
         self.assertEqual(current.read_bytes(), fallback.read_bytes())
         self.assertEqual(self.apt.read_text().count("linux-image-"), 2)
         (self.boot / f"vmlinuz-{NEW}").unlink()
@@ -97,7 +142,7 @@ class BootPackage(unittest.TestCase):
         (self.boot / f"initrd.img-{OLD}").write_bytes(b"updated")
         self.sync()
         self.assertFalse(prior.exists())
-        self.assertEqual(self.dtbs()[0].with_name("initrd").read_bytes(), b"updated")
+        self.assertEqual(self.payload(self.dtbs()[0].with_name("uInitrd"), 3), b"updated")
 
     def test_bad_inputs_preserve_menu(self):
         before = self.menu.read_bytes()
@@ -132,7 +177,7 @@ class BootPackage(unittest.TestCase):
     def test_mount_validation(self):
         cfg = self.root / "boot.conf"
         cfg.write_text(UUID + "\n1234-ABCD\n")
-        with patch.object(self.bsp, "mount_uuid", side_effect=[UUID, "1234-ABCD"]):
+        with patch.object(self.bsp, "mount_uuid", side_effect=[UUID, "1234-ABCD"]), patch.object(self.bsp, "check_sd"):
             self.assertEqual(self.bsp.check_mounts(cfg), UUID)
         for mounts in ([UUID, ""], [UUID, "AAAA-BBBB"], ["wrong-root"]):
             with patch.object(self.bsp, "mount_uuid", side_effect=mounts):

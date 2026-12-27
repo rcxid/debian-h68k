@@ -81,9 +81,10 @@ def check_fit(fit, tmp):
     env = images["uboot"]
     for token in (b"bootcmd=run distro_bootcmd", b"boot_prefixes=/ /boot/",
                   b"boot_targets=usb0 mmc1 ", b"bootcmd_mmc1=setenv devnum 1", b"run scan_dev_for_extlinux",
-                  b"boot_extlinux=sysboot", b"${prefix}extlinux/extlinux.conf"):
+                  b"run scan_dev_for_scripts", b"boot_scripts=boot.scr.uimg boot.scr",
+                  b"source ${scriptaddr}"):
         require(token in env, f"missing boot environment entry: {token!r}")
-    print("FIT: 8 payloads verified, BL31, U-Boot, SD mmc1 and extlinux present")
+    print("FIT: 8 payloads verified, BL31, U-Boot, SD mmc1 and boot.scr present")
 
 
 def check_layout(files):

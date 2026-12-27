@@ -72,7 +72,7 @@ def prepare_root(root, marker, root_id, fat_id):
     for command in ("growpart", "resize2fs", "sfdisk", "partx"):
         sd.require(any((root / d / command).is_file() for d in ("usr/bin", "usr/sbin")),
                    f"missing growth tool: {command}")
-    # Use the same menu generator as the installed APT hooks. No chroot or mount.
+    # Use the same script generator as the installed APT hooks. No chroot or mount.
     source = Path("packages/h68k-bsp/update_boot.py")
     sd.require(sha(source) == sha(root / "usr/sbin/h68k-update-boot"), "rebuild BSP and rootfs")
     runpy.run_path(str(source))["update"](root, root_id)
@@ -105,7 +105,7 @@ def make_filesystems(tmp, root, root_id, fat_id):
         f.truncate(BOOT_SIZE)
     run("mkfs.vfat", "-F", "32", "-n", "BOOT", "-i", fat_id.replace("-", ""), fat)
     run("mcopy", "-i", fat, "-s", *sorted(fw.iterdir()), "::/")
-    # Keep an empty mount point in ext4, with no stale second menu.
+    # Keep an empty mount point in ext4, with no stale second script.
     fw.rename(tmp / "firmware")
     fw.mkdir()
     with ext.open("xb") as f:
@@ -144,14 +144,18 @@ def check_filesystems(tmp, root, fat, ext, root_id, fat_id):
     run("fsck.fat", "-n", fat)
     run("e2fsck", "-fn", ext)
     fw = tmp / "firmware"
-    menu = fw / "extlinux/extlinux.conf"
-    lines = menu.read_text().splitlines()
-    sd.require(any(f"root=UUID={root_id} " in line for line in lines), "wrong kernel root")
-    for key in ("LINUX", "INITRD", "FDT"):
-        paths = [s.split()[1] for s in lines if s.strip().startswith(key + " ")]
-        sd.require(len(paths) == 1 and paths[0].startswith("/h68k/"), f"bad {key}")
-        if key == "FDT":
-            sd.require(paths[0].endswith("/rk3568-hinlink-h68k.dtb"), "wrong board DTB")
+    bsp = runpy.run_path("packages/h68k-bsp/update_boot.py")
+    slots = bsp["read_slots"]((fw / "boot.scr").read_bytes(), root_id)
+    sd.require(len(slots) == 1 and not (fw / "extlinux/extlinux.conf").exists(),
+               "unexpected boot configuration")
+    for abi, tag in slots.items():
+        bsp["verify_slot"](fw / "h68k", abi, tag)
+        slot = fw / "h68k" / tag[:8]
+        sd.require(sha(slot / "Image") == sha(root / f"boot/vmlinuz-{abi}") and
+                   sha(slot / "board.dtb") == sha(root / "usr/lib/h68k-bsp/dtb/current" / bsp["DTB"])
+                   and (slot / "uInitrd").read_bytes() ==
+                   bsp["legacy"]((root / f"boot/initrd.img-{abi}").read_bytes(), 3),
+                   "wrong boot payload")
     for src in fw.rglob("*"):
         if src.is_file():
             copy = tmp / "readback"
@@ -220,7 +224,7 @@ def main():
             "personalized": personal, "image_bytes": SIZE, "root_uuid": root_id, "fat_uuid": fat_id,
             "partition_table": marker, "uboot": uboot.LOCK, "rootfs_sha256": sha(ARCHIVE),
             "kernel": next((root / "boot").glob("vmlinuz-*")).name,
-            "extlinux": (tmp / "firmware/extlinux/extlinux.conf").read_text(),
+            "boot_script": (tmp / "firmware/boot.scr").read_bytes()[72:].decode(),
         }, indent=2) + "\n")
         simulate_growth(image, ext, marker)
         checksum = tmp / (xz.name + ".sha256")

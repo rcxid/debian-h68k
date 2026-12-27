@@ -68,7 +68,7 @@ def verify():
     require(hashlib.sha256(contents[dtb]).hexdigest() == contents[dtb_dir + "/SHA256SUMS"].decode().split()[0],
             "BSP DTB checksum mismatch")
     require("var/lib/h68k/initial-password" in files, "missing first-login marker")
-    for name in ("etc/h68k/boot.conf", "boot/firmware/extlinux/extlinux.conf",
+    for name in ("etc/h68k/boot.conf", "boot/firmware/extlinux/extlinux.conf", "boot/firmware/boot.scr",
                  "root/.ssh/authorized_keys", "usr/sbin/policy-rc.d"):
         require(name not in files, f"unexpected build-time file: {name}")
     print(f"Verified Debian 13 arm64, {len(packages)} packages, {abi}, BSP {packages['h68k-bsp']}")

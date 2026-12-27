@@ -32,9 +32,9 @@ make verify-uboot
 
 当前只在内存模拟前 16 MiB 的排布与回读，不写入任何块设备。后续组装器应先核对 GPT 主表结束位置、分区边界和散列，再按 layout.json 写入普通镜像文件并回读。第一分区从 LBA 32768 开始，FAT32，设置 GPT legacy BIOS bootable 属性以便该版本的 `part list -bootable` 识别。保留盘尾备份 GPT。不能将 16 MiB 的空白模拟区整体覆盖到已有 GPT 的镜像上。
 
-## extlinux 与实机验证
+## boot.scr 与实机验证
 
 1. SPL 控制设备树中 SD 排在 eMMC 前面。U-Boot 自用设备树为 Radxa E25，mmc1 指向 fe2b0000，mmc0 指向 fe310000。默认 boot_targets 先扫描 usb0，再扫描 mmc1、nvme0、nvme1、mmc0 等。BootROM 先选中哪个介质仍须实测，首测拔掉 USB 存储并确认串口日志中的实际启动来源。
-2. 内置环境会执行 distro_bootcmd，通过 sysboot 查找 /extlinux/extlinux.conf 和 /boot/extlinux/extlinux.conf。首版将菜单放在 FAT 根目录的 extlinux/ 下，使用分区内绝对路径。默认 fdtfile 指向 Radxa E25，必须在每个 LABEL 显式指定 H68K 的 Linux DTB。不要替换 FIT 里的控制 DTB。
-3. [对应版本的解析器](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/cmd/pxe.c) 处理 LINUX、INITRD、FDT 并调用 booti。已检查 Debian 6.12.122+deb13-arm64 的 vmlinuz，偏移 0x38 为 ARM64 Image 魔数 41 52 4d 64。后续 BSP 同步时应逐版核对格式，避免仅改文件名。实际加载地址、initramfs 大小、菜单超时和回退选择需板测。
-4. U-Boot 包的配置与环境均标注 115200，Linux DTS 使用 serial2:1500000n8。不同阶段可能采用不同速率，现场分别测试 115200 和 1500000 8N1。bootdelay 为 0，不能依赖倒计时打断。验证能看到 extlinux 配置、内核、initramfs、H68K DTB 的加载路径以及 Linux 板型，再做四口回归。
+2. 同一路径中先扫描 extlinux，再扫描 boot.scr.uimg 和 boot.scr。新镜像只发布 FAT 根目录 boot.scr，显式加载每代 H68K 的 board.dtb。不要替换 FIT 里的控制 DTB。
+3. BSP 检查 Debian 内核的 ARM64 Image 魔数，封装 uInitrd 后通过 booti 启动。sd-7-1 临时脚本实测成功，原 extlinux 失败原因尚未定位。
+4. U-Boot 包的配置与环境均标注 115200，Linux DTS 使用 serial2:1500000n8。不同阶段可能采用不同速率，现场分别测试 115200 和 1500000 8N1。bootdelay 为 0，不能依赖倒计时打断。验证能看到 boot.scr、内核、initramfs、H68K DTB 的加载路径以及 Linux 板型，再做四口回归。

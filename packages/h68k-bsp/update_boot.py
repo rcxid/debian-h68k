@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
+import zlib
 import subprocess
 import sys
 import tempfile
@@ -13,9 +15,9 @@ from functools import cmp_to_key
 
 DTB = "rk3568-hinlink-h68k.dtb"
 ABI = r"6\.12\.[0-9]+[+a-z0-9.~-]*-arm64"
-SLOT = rf"({ABI})-([0-9a-f]{{24}})"
+PROBE = "a9c007bf6f11998e813f0c43cde5ee2369de296517adf2d6561cc4cdf91055e4"
 HEADER = "# Managed by h68k-bsp\n"
-FILES = ("Image", "initrd", DTB)
+FILES = ("Image", "uInitrd", "board.dtb")
 
 
 def require(condition, message):
@@ -52,7 +54,20 @@ def check_mounts(config):
     require(re.fullmatch(r"[0-9A-F]{4}-[0-9A-F]{4}", fat), "invalid FAT UUID")
     require(mount_uuid("/", "ext4") == root, "wrong root filesystem")
     require(mount_uuid("/boot/firmware", "vfat") == fat, "wrong boot filesystem")
+    check_sd()
     return root
+
+
+def check_sd(sysfs=Path("/sys/dev/block")):
+    devices = []
+    for mount in ("/", "/boot/firmware"):
+        dev = subprocess.check_output(["findmnt", "-rn", "-M", mount, "-o", "MAJ:MIN"],
+                                      text=True).strip()
+        devices.append((sysfs / dev).resolve(strict=True))
+    disk = devices[0].parent
+    require(devices[1].parent == disk and (disk / "device/type").read_text().strip() == "SD"
+            and [(d / "partition").read_text().strip() for d in devices] == ["2", "1"],
+            "expected root and BOOT on the same SD card")
 
 
 def sync_dir(directory):
@@ -64,9 +79,11 @@ def sync_dir(directory):
 
 
 def publish(path, text):
-    if path.exists() and path.read_text() == text:
+    if isinstance(text, str):
+        text = text.encode()
+    if path.exists() and path.read_bytes() == text:
         return
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as stream:
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="wb") as stream:
         tmp = Path(stream.name)
         try:
             if path.name == "99h68k-kernels":
@@ -81,58 +98,111 @@ def publish(path, text):
             tmp.unlink(missing_ok=True)
 
 
-def slot_name(abi, inputs):
-    hashes = [digest(p) for p in inputs]
-    tag = hashlib.sha256("".join(hashes).encode()).hexdigest()[:24]
-    return f"{abi}-{tag}"
+def legacy(data, kind):
+    """U-Boot legacy image, Linux ARM script or ARM64 ramdisk."""
+    if kind == 6:
+        data = struct.pack(">II", len(data), 0) + data
+
+    def header(crc):
+        return struct.pack(">7I4B32s", 0x27051956, crc, 0, len(data), 0, 0,
+                           zlib.crc32(data), 5, 2 if kind == 6 else 22, kind, 0,
+                           b"H68K SD" if kind == 6 else b"Debian initrd")
+    return header(zlib.crc32(header(0))) + data
 
 
-def stage(base, abi, inputs):
-    name = slot_name(abi, inputs)
-    slot = base / name
+def fingerprint(abi, hashes):
+    return hashlib.sha256((abi + "".join(hashes)).encode()).hexdigest()
+
+
+def verify_slot(base, abi, tag):
+    slot = base / tag[:8]
+    require(fingerprint(abi, [digest(slot / f) for f in FILES]) == tag,
+            "damaged boot slot or name collision")
+
+
+def stage(base, abi, image, initrd, dtb):
+    ramdisk = legacy(initrd.read_bytes(), 3)
+    tag = fingerprint(abi, [digest(image), hashlib.sha256(ramdisk).hexdigest(), digest(dtb)])
+    slot = base / tag[:8]
     if slot.exists():
-        require(slot_name(abi, [slot / f for f in FILES]) == name, "damaged existing slot")
-        return name
-    size = sum(p.stat().st_size for p in inputs)
+        verify_slot(base, abi, tag)
+        return tag
+    size = image.stat().st_size + len(ramdisk) + dtb.stat().st_size
     require(shutil.disk_usage(base).free >= size + 1024 * 1024, "boot partition full")
     tmp = Path(tempfile.mkdtemp(dir=base, prefix=".staging-"))
     try:
-        for source, filename in zip(inputs, FILES):
-            with source.open("rb") as src, (tmp / filename).open("wb") as dst:
-                shutil.copyfileobj(src, dst)
+        for source, filename in zip((image, ramdisk, dtb), FILES):
+            with (tmp / filename).open("wb") as dst:
+                if isinstance(source, bytes):
+                    dst.write(source)
+                else:
+                    with source.open("rb") as src:
+                        shutil.copyfileobj(src, dst)
                 dst.flush()
                 os.fsync(dst.fileno())
-        require(slot_name(abi, [tmp / f for f in FILES]) == name, "boot copy mismatch")
+        require(fingerprint(abi, [digest(tmp / f) for f in FILES]) == tag, "boot copy mismatch")
         sync_dir(tmp)
         tmp.rename(slot)
         sync_dir(base)
     finally:
         if tmp.exists():
             shutil.rmtree(tmp)
-    return name
+    return tag
 
 
-def menu_entry(label, abi, name, uuid):
-    prefix = "/h68k/" + name
-    return (f"LABEL {label}\n    MENU LABEL Debian {abi}\n"
-            f"    LINUX {prefix}/Image\n    INITRD {prefix}/initrd\n"
-            f"    FDT {prefix}/{DTB}\n"
-            f"    APPEND root=UUID={uuid} rootwait rw console=ttyS2,1500000n8\n")
+DEVICE = '${devtype} ${devnum}:${distro_bootpart}'
+
+
+def attempt(tag):
+    path = "h68k/" + tag[:8]
+    return (f"if load {DEVICE} ${{ramdisk_addr_r}} {path}/uInitrd; then\n"
+            f"  if load {DEVICE} ${{fdt_addr_r}} {path}/board.dtb; then\n"
+            f"    if load {DEVICE} ${{kernel_addr_r}} {path}/Image; then\n"
+            "      booti ${kernel_addr_r} ${ramdisk_addr_r} ${fdt_addr_r}\n"
+            "    fi\n  fi\nfi\n")
+
+
+def script(uuid, slots):
+    tags = list(slots.values())
+    text = HEADER + "".join(f"# slot {abi} {tag}\n" for abi, tag in slots.items())
+    text += (f'setenv bootargs "root=UUID={uuid} rootwait rw rootfstype=ext4 '
+             'console=tty1 console=ttyS2,1500000n8 loglevel=7"\n')
+    if len(tags) == 2:
+        text += f"if load {DEVICE} ${{ramdisk_addr_r}} rollback.txt 1; then\n"
+        text += attempt(tags[1]) + "fi\n"
+    text += "".join(attempt(tag) for tag in tags)
+    return legacy(text.encode(), 6)
+
+
+def read_slots(data, uuid):
+    text = data[72:].decode("ascii", errors="replace")
+    slots = dict(re.findall(rf"^# slot ({ABI}) ([0-9a-f]{{64}})$", text, re.M))
+    require(1 <= len(slots) <= 2 and script(uuid, slots) == data,
+            "unmanaged or damaged boot.scr")
+    return slots
 
 
 def update(root, uuid, expected=None):
     boot = root / "boot"
-    base = boot / "firmware/h68k"
-    menu = boot / "firmware/extlinux/extlinux.conf"
+    fw = boot / "firmware"
+    base = fw / "h68k"
+    menu = fw / "boot.scr"
+    ext = fw / "extlinux/extlinux.conf"
+    require(not (fw / "boot.scr.uimg").exists(), "boot.scr.uimg overrides boot.scr")
+    if ext.exists():
+        require(ext.read_text().startswith(HEADER) and not ext.with_suffix(".old").exists(),
+                "unmanaged extlinux.conf or existing backup")
     dtb = root / "usr/lib/h68k-bsp/dtb/current" / DTB
     require((dtb.parent / "SHA256SUMS").read_text().strip() == f"{digest(dtb)}  {DTB}",
             "BSP DTB checksum mismatch")
     old = {}
     if menu.exists():
-        text = menu.read_text()
-        require(text.startswith(HEADER), "refusing to replace unmanaged extlinux.conf")
-        for match in re.finditer(rf"^    LINUX /h68k/{SLOT}/Image$", text, re.M):
-            old[match[1]] = base / f"{match[1]}-{match[2]}"
+        if digest(menu) == PROBE and uuid == "9580a134-4dec-49ed-a68a-fd32fde53c2a":
+            backup = fw / "sd71.scr"
+            require(not backup.exists() or digest(backup) == PROBE, "sd71.scr already exists")
+            publish(backup, menu.read_bytes())
+        else:
+            old = read_slots(menu.read_bytes(), uuid)
 
     versions = [p.name[8:] for p in boot.glob("vmlinuz-*")
                 if re.fullmatch(ABI, p.name[8:])]
@@ -140,25 +210,19 @@ def update(root, uuid, expected=None):
         require(expected in versions, f"missing or unsupported kernel: {expected}")
     require(versions, "no supported Debian 6.12 arm64 kernel")
     versions = sorted(versions, key=cmp_to_key(compare))[:2]
-    entries = HEADER + "DEFAULT current\nPROMPT 1\nTIMEOUT 30\n"
-    keep = set()
+    slots = {}
     base.mkdir(exist_ok=True)
-    menu.parent.mkdir(exist_ok=True)
-    for label, abi in zip(("current", "previous"), versions):
+    for abi in versions:
         image, initrd = boot / f"vmlinuz-{abi}", boot / f"initrd.img-{abi}"
         require((root / "lib/modules" / abi / "modules.dep").is_file(), f"missing modules: {abi}")
         require(initrd.stat().st_size > 0, f"empty initramfs: {abi}")
         with image.open("rb") as stream:
             require(stream.read(64)[56:60] == b"ARM\x64", f"not an ARM64 Image: {abi}")
-        selected = dtb
-        if abi in old and (label == "previous" or abi != next(iter(old))):
-            prior = old[abi]
-            require(slot_name(abi, [prior / f for f in FILES]) == prior.name,
-                    "damaged fallback slot")
-            selected = prior / DTB
-        name = stage(base, abi, [image, initrd, selected])
-        keep.add(name)
-        entries += menu_entry(label, abi, name, uuid)
+        if abi in old and (abi != versions[0] or abi != next(iter(old))):
+            verify_slot(base, abi, old[abi])
+            slots[abi] = old[abi]
+        else:
+            slots[abi] = stage(base, abi, image, initrd, dtb)
 
     # Protect the two matching module packages from future apt autoremove.
     rules = ""
@@ -167,13 +231,15 @@ def update(root, uuid, expected=None):
         rules += f'  "^linux-image-{literal}$";\n'
     publish(root / "etc/apt/apt.conf.d/99h68k-kernels",
             "APT::NeverAutoRemove {\n" + rules + "};\n")
-    publish(menu, entries)
-    # Only prune known generations after the new menu has been synced.
-    for path in base.iterdir():
-        if path.name not in keep and re.fullmatch(SLOT, path.name) and path.is_dir():
-            if {p.name for p in path.iterdir()} == set(FILES):
-                shutil.rmtree(path)
-    print("H68K boot menu:", ", ".join(versions))
+    publish(menu, script(uuid, slots))
+    if ext.exists():
+        ext.rename(ext.with_suffix(".old"))
+        sync_dir(ext.parent)
+    for tag in set(old.values()) - set(slots.values()):
+        path = base / tag[:8]
+        if path.is_dir() and {p.name for p in path.iterdir()} == set(FILES):
+            shutil.rmtree(path)
+    print("H68K boot order:", ", ".join(versions))
 
 
 def main():

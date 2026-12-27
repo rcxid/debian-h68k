@@ -6,6 +6,8 @@
 
 ## 快速开始
 
+已通过临时 boot.scr 启动 sd-7-1 的用户可直接安装 Release 中的 BSP deb，保留 SD 上的数据和 eMMC Android。详见[原地升级、救援和内核回退](packages/h68k-bsp/README.md)。
+
 ### 不接串口，直接用 SSH 登录
 
 **用公开镜像**。烧录后、第一次通电前，把 SD 卡的 FAT32 分区 BOOT 重新挂载。在根目录放两个纯文本文件，`username.txt` 写用户名，`authorized_keys` 写 OpenSSH 公钥，每行一把。只提供公钥时默认用户名为 `h68k`。macOS 示例（按实际挂载路径修改，使用自己的 .pub 文件）：
@@ -66,8 +68,8 @@ make verify-bsp
 | `make check` | 依次执行 lint 和 dtb |
 | `make verify` | 使用 fdtget 重新检查 output/rk3568-hinlink-h68k.dtb |
 | `make uboot` | 下载并校验固定版本的 Armbian H68K 启动包，提取到 output/uboot/ |
-| `make verify-uboot` | 离线复核 FIT、extlinux 环境和 SD 布局，运行异常输入测试 |
-| `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.1.0_arm64.deb |
+| `make verify-uboot` | 离线复核 FIT、boot.scr 环境和 SD 布局，运行异常输入测试 |
+| `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.2.0_arm64.deb |
 | `make verify-bsp` | 解包测试升级、回退与失败保护，需要先运行 make bsp |
 | `sudo make rootfs` | 在原生 ARM64 Debian 13 上使用已生成的 BSP 构建根文件系统，另需 mmdebstrap 等工具 |
 | `make verify-rootfs` | 校验压缩归档、软件包清单和启动所需文件 |
@@ -83,9 +85,9 @@ make verify-bsp
 - [x] 建立 Makefile、[板级配置](config/board.conf)、[构建脚本](scripts/build-dtb.sh)、[检查脚本](scripts/verify-dtb.sh) 和 GitHub Actions 配置。
 - [x] 保存 [Armbian 原始 DTS](dts/upstream/rk3568-hinlink-h68k.dts) 和 [PCIe 总线号候选补丁](dts/patches/0001-fix-pcie-bus-number.patch)。保留上游版权和许可证。更新上游时同时更新提交和 SHA-256，复核补丁及二进制属性。
 - [x] 提交 f912672 已在 GitHub ARM64 Runner 完成 DTB 编译和属性检查。
-- [x] 固定 U-Boot、DDR 和 ATF 输入，静态检查 SD 布局与 extlinux 支持。
+- [x] 固定 U-Boot、DDR 和 ATF 输入，静态检查 SD 布局与 boot.scr 支持。
 - [x] 提交 84004b4 已在 GitHub ARM64 Runner 通过 U-Boot 和 DTB 检查。
-- [x] 构建 h68k-bsp 和内核升级 Hook，使用临时目录测试菜单更新与回退。
+- [x] 构建 h68k-bsp 和内核升级 Hook，使用临时目录测试启动脚本更新与回退。
 - [x] 接入 Debian 13 Minimal 根文件系统构建、initramfs 模块检查和归档校验。
 - [ ] 在 SD 实机验证首次登录、网络、启动顺序、APT 更新和串口回退。
 - [x] 实现 `make image` 和 SD 镜像工作流，生成 IMG.XZ、校验和及清单。
@@ -215,33 +217,22 @@ dtc -I dtb -O dts -o candidate-check.dts candidate.dtb
 ### DTB 所有权和回退
 
 - 将上游原始 DTS 及许可证放在 `dts/upstream/`，本地差异保存在 `dts/patches/`。BSP 包把编译好的 DTB 安装在根文件系统的 `/usr/lib/h68k-bsp/dtb/<修订号>/`，随包提供校验清单。仅 BSP 升级或显式切换板型时改变默认 DTB。保留已知可用的启动副本。
-- 只有 `h68k-update-boot` 负责同步 FAT 分区并生成菜单。禁止同时启用会重写同一菜单的工具。特别要核对 [u-boot-menu 的查找顺序](https://manpages.debian.org/trixie/u-boot-menu/u-boot-update.8.en.html)，默认规则可能优先选择内核附带的版本目录。
+- 只有 `h68k-update-boot` 负责同步 FAT 分区并生成启动脚本。禁止同时启用会重写同一启动脚本的工具。特别要核对 [u-boot-menu 的查找顺序](https://manpages.debian.org/trixie/u-boot-menu/u-boot-update.8.en.html)，默认规则可能优先选择内核附带的版本目录。
 - 在 `/etc/kernel/postinst.d/`、`/etc/kernel/postrm.d/` 和 `/etc/initramfs/post-update.d/` 触发同一个加锁、可重复执行的同步程序。初次构建在挂好目标分区后显式执行一次。使用 Debian 版本比较，处理内核安装、删除、仅刷新 initramfs 和重复调用。
-- 写入前检查挂载点、目标分区 UUID、可写性、剩余空间和输入文件。按代创建独立目录，先写文件、校验散列并刷盘，最后替换菜单。输入不完整时保留旧菜单并报告失败。FAT 断电恢复仍需测试。旧内核包和 `/lib/modules/<ABI>` 也要防止被自动清理，否则只有启动文件无法完整回退。
-- 同一 6.12 系列更新复用已验证 DTB。跨系列内核先完成重新编译和板测，再切换默认项。日常通过 APT 更新，若普通 upgrade 暂缓安装依赖新 ABI 包的元包，应检查 APT 计划。保留串口选择上一版的能力，暂不承诺无人值守自动回滚。
+- 写入前检查挂载点、目标分区 UUID、可写性、剩余空间和输入文件。按代创建独立目录，先写文件、校验散列并刷盘，最后替换启动脚本。输入不完整时保留旧启动脚本并报告失败。FAT 断电恢复仍需测试。旧内核包和 `/lib/modules/<ABI>` 也要防止被自动清理，否则只有启动文件无法完整回退。
+- 同一 6.12 系列更新复用已验证 DTB。跨系列内核先完成重新编译和板测，再切换默认项。日常通过 APT 更新，若普通 upgrade 暂缓安装依赖新 ABI 包的元包，应检查 APT 计划。使用 BOOT/rollback.txt 选择上一版，暂不承诺无人值守自动回滚。
 
-FAT 分区根目录下的 `/extlinux/extlinux.conf` 模板如下。生成器替换所有尖括号占位符，并为上一代生成完整的第二个 LABEL。路径以 U-Boot 读取的分区为准，不能再加 Linux 的挂载点前缀。
+FAT 根目录的 boot.scr 通过 load 依次加载 h68k/下对应短目录中的 uInitrd、board.dtb、Image，再调用 booti。sd-7-1 临时脚本已在保留 Android 的设备上启动 Debian 6.12.122，根分区扩展至 57 GiB，四个网口均枚举。正式脚本的分代路径和回退仍需实机复测。
 
-```text
-DEFAULT current
-PROMPT 1
-TIMEOUT 30
-LABEL current
-    LINUX /h68k/<代号>/Image
-    INITRD /h68k/<代号>/initrd
-    FDT /h68k/<代号>/rk3568-hinlink-h68k.dtb
-    APPEND root=UUID=<根分区UUID> rootwait rw console=ttyS2,1500000n8
-```
-
-固定使用显式 FDT 路径。串口参数取自 DTS 的 serial2，板测时核对 Linux 设备名。内核包更新后同时检查菜单、实际加载路径和运行中设备树的属性。U-Boot 可能修改 chosen、内存或 MAC 地址，运行时 FDT 的哈希不必等于磁盘文件。
+固定使用显式 FDT 路径。串口参数取自 DTS 的 serial2，板测时核对 Linux 设备名。内核包更新后同时检查启动脚本、实际加载路径和运行中设备树的属性。U-Boot 可能修改 chosen、内存或 MAC 地址，运行时 FDT 的哈希不必等于磁盘文件。
 
 ## 5. 实施顺序和验收条件
 
-1. **构建基线**。固定输入，生成 DTB、h68k-bsp、最小根文件系统及 SD 镜像。在 Linux CI 复跑第 3 节，记录 DT 编译告警，加入 DT schema 检查。对生成的镜像只读挂载，检查分区边界、菜单各路径和散列。
+1. **构建基线**。固定输入，生成 DTB、h68k-bsp、最小根文件系统及 SD 镜像。在 Linux CI 复跑第 3 节，记录 DT 编译告警，加入 DT schema 检查。对生成的镜像只读挂载，检查分区边界、启动脚本各路径和散列。
 2. **SD 启动**。串口从 BootROM 后的首条可见日志开始记录。分别在 eMMC 为空和已有系统时确认实际引导来源。用 `findmnt /`、`findmnt /boot/firmware`、`lsblk -f` 和 `cat /proc/cmdline` 确认内核及根分区来自目标 SD 卡。确认能登录、冷启动、重启及首次扩容。
 3. **四口映射**。逐一插拔网线，每个硬件批次记录板号、端口丝印、设备路径、PHY ID 或 PCI revision、接口名和 MAC。核对两路 GMAC、两个 10ec:8125 端点和四个独立 MAC。检查重启后地址和映射是否稳定。未验证前不按 eth0 至 eth3 指定用途。
 4. **链路质量**。每次单独接入一个被测口，验证 DHCP、网关和双向传输。千兆口先协商到 1000 Mb/s，2.5G 口使用支持 2500 Mb/s 的对端。每口双向各测至少 60 秒，记录吞吐和前后计数差。检查 CRC、丢包、掉线和 DMA 超时，再做四口并发、冷启动和热重启复测。只在百兆下通过不能验收。
-5. **升级和回退**。在 SD 测试卡上执行真实的内核 ABI 升级，核对新内核和 initramfs、DTB 哈希及每个菜单项。启动新内核确认 `uname -r`、运行时 DT 属性和四口回归，再从串口选择上一个内核验证回退。另测 FAT 未挂载、空间不足、缺 DTB、仅更新 initramfs 和清理旧内核的路径。
+5. **升级和回退**。在 SD 测试卡上执行真实的内核 ABI 升级，核对新内核和 initramfs、DTB 哈希及每个启动项。启动新内核确认 `uname -r`、运行时 DT 属性和四口回归，再用 rollback.txt 选择上一个内核验证回退。另测 FAT 未挂载、空间不足、缺 DTB、仅更新 initramfs 和清理旧内核的路径。
 6. **后续 eMMC**。SD 方案验收后单独开发安装器。要求明确识别源盘和目标、确认覆盖范围、生成独立 UUID、重写 fstab 与启动项、校验引导区，拔卡后验证独立启动。保留 SD 救援路径。
 
 调试环境可安装 pciutils、ethtool、iperf3、device-tree-compiler。示例命令中的接口、源地址和对端由现场填写。
@@ -261,4 +252,4 @@ ethtool -S "$IFACE" > /tmp/stats-after
 diff -u /tmp/stats-before /tmp/stats-after
 ```
 
-如果不同批次需要不同 DTB，将差异作为独立补丁管理，通过 `/etc/default/h68k` 和串口菜单显式选择。确认有稳定硬件标识之前不自动判型。
+如果不同批次需要不同 DTB，将差异作为独立补丁管理，通过 `/etc/default/h68k` 和串口启动脚本显式选择。确认有稳定硬件标识之前不自动判型。

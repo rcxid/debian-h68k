@@ -73,6 +73,61 @@ class BootPackage(unittest.TestCase):
             return data[72:].decode()
         return data[64:]
 
+    def test_loglevel_migration(self):
+        slots = self.bsp.read_slots(self.menu.read_bytes(), UUID)
+        current = self.menu.read_bytes()
+        self.assertIn("loglevel=4", self.payload(self.menu, 6))
+        self.menu.write_bytes(self.bsp.script(UUID, slots, loglevel=7))
+        self.sync()
+        self.assertEqual(current, self.menu.read_bytes())
+        self.menu.write_bytes(self.bsp.script(UUID, slots, loglevel=3))
+        with self.assertRaises(ValueError):
+            self.sync()
+
+    def test_kernel_log(self):
+        check = runpy.run_path(str(self.root / "usr/sbin/h68k-check"))["check_log"]
+        for fs, fault in (("ext4", "EXT4-fs error (device mmcblk1p2): bad inode"),
+                          ("xfs", "XFS (mmcblk1p2): Metadata corruption detected"),
+                          ("xfs", "I/O error, dev mmcblk1, sector 123")):
+            events = []
+            check("KASLR disabled due to lack of seed\n" + fault, fs, "mmcblk1p2",
+                  lambda level, msg: events.append(level))
+            self.assertEqual(events, ["WARN", "FAIL"])
+        events = []
+        check("KASLR enabled\nXFS (mmcblk1p2): Ending clean mount\nI/O error, dev mmcblk10",
+              "xfs", "mmcblk1p2", lambda level, msg: events.append(level))
+        self.assertEqual(events, ["OK", "OK"])
+
+    def test_sd_health(self):
+        check = runpy.run_path(str(self.root / "usr/sbin/h68k-check"))["sd_counters"]
+        disk = self.root / "sys/devices/mmc_host/mmc2/mmc2:0001/block/mmcblk7"
+        (disk / "device").mkdir(parents=True)
+        (disk / "device/type").write_text("SD")
+        link = self.root / "sys/class/block/mmcblk7p2"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(disk / link.name)
+        stats = self.root / "sys/kernel/debug/mmc2/err_stats"
+        stats.parent.mkdir(parents=True)
+        events = []
+        report = lambda level, msg: events.append((level, msg))
+        check(self.root, link.name, report)
+        self.assertTrue(all(level == "WARN" for level, _ in events))
+        stats.write_text("# Data CRC Errors Occurred: 2\n# Request Timedout: 1\n")
+        check(self.root, link.name, report)
+        self.assertEqual(events[-1], ("WARN", "SD mmc2 CRC=2, timeout=1"))
+
+    def test_pcie_and_ntp(self):
+        check = runpy.run_path(str(self.root / "usr/sbin/h68k-check"))["check_runtime"]
+        for port in (1, 2):
+            dev = self.root / f"sys/bus/pci/devices/000{port}:01:00.0"
+            dev.mkdir(parents=True)
+            (dev / "current_link_speed").write_text("5.0 GT/s PCIe" if port == 1 else "2.5 GT/s PCIe")
+            (dev / "current_link_width").write_text("1")
+        events = []
+        with patch.dict(check.__globals__, command=lambda *args: "no"):
+            check(self.root, "xfs", lambda level, msg: events.append(level))
+        self.assertEqual(events, ["OK", "WARN", "WARN", "WARN"])
+
     def test_migrate(self):
         ext = self.fat / "extlinux/extlinux.conf"
         ext.parent.mkdir()
@@ -104,6 +159,7 @@ class BootPackage(unittest.TestCase):
         check = runpy.run_path(str(path))["check"]
         out = io.StringIO()
         with patch.dict(check.__globals__, mount_type=lambda: fs, network=lambda: 4,
+                        check_runtime=lambda *args: None,
                         command=lambda *args: failed), patch.object(
                 check.__globals__["boot"], "check_mounts", return_value=UUID), \
                 contextlib.redirect_stdout(out):

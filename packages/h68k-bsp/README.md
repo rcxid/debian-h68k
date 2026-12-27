@@ -1,4 +1,4 @@
-# h68k-bsp 0.4.0
+# h68k-bsp 0.4.1
 
 适用于本项目的 Debian 13 arm64、6.12 内核和独立 FAT 启动分区。包含板级 DTB、校验清单、同步程序、Hook 和只读诊断命令。安装过程不写 U-Boot、分区表或 eMMC。与 u-boot-menu、flash-kernel 冲突，请勿直接安装到其他板子的系统。
 
@@ -12,7 +12,7 @@
 - 退出方法为 `sudo touch /etc/h68k/disable-network-init` 后重启。移除此标记后重启即可恢复。临时文件随重启清空。不要在当前 SSH 链路上手动重载网络。
 - 启动后查看 `sudo h68k-info`、`sudo h68k-check` 和 `sudo journalctl -b -u h68k-network-init`。检查 MAC、重复地址和已有 DHCPv4 租约的客户端标识。端口未接线时无法核实租约。实际验证时记录两个地址，分别重启及重刷后对照。
 
-已在空闲的 enP1p1s0 验证临时设置和恢复 MAC，并在实机预览两口配置。自动启动、DHCP、跨重启及跨镜像稳定性仍待板测。
+已在 XFS 实机验证两个 RTL8125B 自动应用派生 MAC，升级 0.4.1 并重启后地址不变。enP2p1s0 已确认 DHCPv4 客户端标识使用 MAC。另一口租约与跨重刷稳定性待测。
 
 ## 只读诊断
 
@@ -28,6 +28,18 @@ echo $?
 - `h68k-check` 需要 root。校验板型、挂载类型、UUID、同卡分区、boot.scr、启动优先级、各代启动文件指纹、Image 和关键模块（根文件系统、SD、两类有线网卡）。默认代额外比对 BSP DTB 与 initramfs，回退代按保存的指纹验证。检查升级 Hook、BOOT 空间、扩容标记、网口数量、USB 驱动绑定和失败的 systemd 单元。不会重写文件、重启服务或重新探测 USB。
 - 退出码 0 表示检查通过，1 表示有警告，2 表示关键检查失败或无法完成。未插网线不触发警告。空间估算按最大一代文件加 1 MiB 计算。出现服务告警时，用 `sudo journalctl -b -u 服务名` 查看原因。
 
+0.4.1 增加以下检查，均为只读。
+
+| 检查 | 解释 |
+|---|---|
+| SD | 从根分区 sysfs 路径定位 MMC 主机，汇总 debugfs err_stats 中的 CRC 与超时计数。计数非零或不可读时告警，不自动挂载 debugfs。中断延迟提示与 CRC 错误分开看。 |
+| PCIe | 查看两个 RTL8125B 端点当前链路。低于 5 GT/s ×1 或读不到时告警。以太网协商速率另见网络列表。 |
+| XFS / ext4 | 筛查当前 dmesg 中匹配根分区或同盘的文件系统异常和 I/O 错误，命中时返回失败。日志有容量限制，不能替代离线检查。 |
+| KASLR | 依据当前内核日志明确的启用或禁用消息判断。禁用或缺少明确记录时告警。 |
+| NTP | 读取 timedatectl 的 NTPSynchronized。刚联网可能尚未校时，稍后复查。 |
+
+升级自动识别完整匹配的旧版 `loglevel=7` 脚本，重新生成 `loglevel=4`，两个内核启动路径使用同一参数。未托管或损坏的脚本仍拒绝覆盖。0.4.0 不认识新版脚本，降级前需恢复匹配的旧版脚本和对应启动文件。
+
 校验针对磁盘上的启动文件。不能据此判断运行时 DTB 的全部属性、外设吞吐或下次冷启动结果。
 
 ## sd-7-1 原地升级
@@ -36,8 +48,8 @@ echo $?
 
 ```sh
 lsblk -f
-sha256sum -c h68k-bsp_0.4.0_arm64.deb.sha256
-sudo apt install ./h68k-bsp_0.4.0_arm64.deb
+sha256sum -c h68k-bsp_0.4.1_arm64.deb.sha256
+sudo apt install ./h68k-bsp_0.4.1_arm64.deb
 sudo h68k-update-boot
 sudo ls -l /boot/firmware/{boot.scr,sd71.scr}
 sudo reboot

@@ -163,12 +163,12 @@ def attempt(tag):
             "    fi\n  fi\nfi\n")
 
 
-def script(uuid, slots, fs="ext4"):
+def script(uuid, slots, fs="ext4", *, loglevel=4):
     require(fs in ("ext4", "xfs"), "unsupported root filesystem")
     tags = list(slots.values())
     text = HEADER + "".join(f"# slot {abi} {tag}\n" for abi, tag in slots.items())
     text += (f'setenv bootargs "root=UUID={uuid} rootwait rw rootfstype={fs} '
-             'console=tty1 console=ttyS2,1500000n8 loglevel=7"\n')
+             f'console=tty1 console=ttyS2,1500000n8 loglevel={loglevel}"\n')
     if len(tags) == 2:
         text += f"if load {DEVICE} ${{ramdisk_addr_r}} rollback.txt 1; then\n"
         text += attempt(tags[1]) + "fi\n"
@@ -179,7 +179,9 @@ def script(uuid, slots, fs="ext4"):
 def read_slots(data, uuid, fs="ext4"):
     text = data[72:].decode("ascii", errors="replace")
     slots = dict(re.findall(rf"^# slot ({ABI}) ([0-9a-f]{{64}})$", text, re.M))
-    require(1 <= len(slots) <= 2 and script(uuid, slots, fs) == data,
+    # Accept the exact legacy script during migration, including its CRCs.
+    require(1 <= len(slots) <= 2 and
+            any(script(uuid, slots, fs, loglevel=n) == data for n in (4, 7)),
             "unmanaged or damaged boot.scr")
     return slots
 

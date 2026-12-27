@@ -12,6 +12,8 @@ BSP 0.4.0 在默认网络配置下为缺少永久地址的两个 RTL8125B 端口
 
 ## 查看设备状态
 
+BSP 0.4.1 默认使用 `loglevel=4`，减少控制台输出，仍可用 `sudo dmesg` 查看内核日志。新增 SD 错误计数、PCIe 链路、根文件系统日志、KASLR 和 NTP 检查。已在 XFS 实机从 0.4.0 升级并重启验证。已知 KASLR 缺少早期种子，详见[引导链调查](bootloader/README.md#kaslr-调查)。
+
 BSP 0.3.1 起，使用 `sudo h68k-info` 查看板型、温度、系统版本、网口和下次启动内核。使用 `sudo h68k-check` 检查 SD 启动文件、驱动与失败服务。两个命令只读，详见[检查范围与退出码](packages/h68k-bsp/README.md#只读诊断)。
 
 ## 快速开始
@@ -79,7 +81,7 @@ make verify-bsp
 | `make verify` | 使用 fdtget 重新检查 output/rk3568-hinlink-h68k.dtb |
 | `make uboot` | 下载并校验固定版本的 Armbian H68K 启动包，提取到 output/uboot/ |
 | `make verify-uboot` | 离线复核 FIT、boot.scr 环境和 SD 布局，运行异常输入测试 |
-| `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.4.0_arm64.deb |
+| `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.4.1_arm64.deb |
 | `make verify-bsp` | 解包测试升级、回退与失败保护，需要先运行 make bsp |
 | `sudo make rootfs` | 在原生 ARM64 Debian 13 上使用已生成的 BSP 构建根文件系统，另需 mmdebstrap 等工具 |
 | `make verify-rootfs` | 校验压缩归档、软件包清单和启动所需文件 |

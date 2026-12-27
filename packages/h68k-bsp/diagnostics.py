@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import os
+import re
 from pathlib import Path
 import runpy
 import shutil
@@ -24,7 +25,7 @@ def read(path, default="-"):
 
 
 def command(*args):
-    return subprocess.check_output(args, text=True, timeout=10).strip()
+    return subprocess.check_output(args, text=True, errors="replace", timeout=10).strip()
 
 
 def mount_type():
@@ -162,6 +163,78 @@ def verify_kernel(root, abi, tag, current_dtb, fs):
     return sum((slot / name).stat().st_size for name in boot.FILES)
 
 
+def sd_counters(root, device, report):
+    disk = (root / "sys/class/block" / device).resolve().parent
+    host = next((p.name for p in disk.parents if re.fullmatch(r"mmc[0-9]+", p.name)), None)
+    if not host or read(disk / "device/type") != "SD":
+        report("WARN", "cannot identify SD host")
+        return
+    stats = read(root / "sys/kernel/debug" / host / "err_stats", "")
+    totals = {}
+    for category, pattern in (("CRC", "crc"), ("timeout", "timeout|timedout")):
+        values = [int(v) for k, v in re.findall(r"^# ([^:]+):\s*(\d+)", stats, re.M)
+                  if re.search(pattern, k, re.I)]
+        if not values:
+            report("WARN", f"{host} {category} counters unavailable")
+        else:
+            totals[category] = sum(values)
+    if totals:
+        report("WARN" if any(totals.values()) else "OK",
+               f"SD {host} " + ", ".join(f"{k}={v}" for k, v in totals.items()))
+
+
+def check_pcie(root, report):
+    for port, (bdf, _) in net.PORTS.items():
+        dev = root / "sys/bus/pci/devices" / bdf
+        speed = read(dev / "current_link_speed")
+        width = read(dev / "current_link_width")
+        rate = re.match(r"^(\d+(?:\.\d+)?) GT/s", speed)
+        ok = rate and float(rate[1]) >= 5 and width.isdigit() and int(width) >= 1
+        report("OK" if ok else "WARN", f"PCIe port {port} ({bdf}) {speed} x{width}")
+
+
+def check_log(log, fs, device, report):
+    kaslr = next((line[line.index("KASLR"):] for line in log.splitlines()
+                  if "KASLR disabled" in line or "KASLR enabled" in line), None)
+    report("OK" if kaslr and kaslr.startswith("KASLR enabled") else "WARN",
+           kaslr or "KASLR status unknown (no explicit kernel message)")
+    disk = re.sub(r"p\d+$", "", device)
+    prefix = "XFS" if fs == "xfs" else "EXT4-fs"
+    faults = []
+    for line in log.splitlines():
+        if not re.search(rf"\b{re.escape(device)}\b|\b{re.escape(disk)}\b", line):
+            continue
+        if (re.search(r"\bI/O error\b", line, re.I) or
+                (prefix in line and re.search(
+                    r"\berrors?\b|corrupt|shut ?down|metadata failure|read-only|aborting journal",
+                    line, re.I))):
+            faults.append(line)
+    report("FAIL" if faults else "OK",
+           f"{fs} {device} kernel log: {len(faults)} faults" +
+           (f"; latest: {faults[-1]}" if faults else ""))
+
+
+def check_runtime(root, fs, report):
+    check_pcie(root, report)
+    try:
+        source = command("findmnt", "-rn", "-M", "/", "-o", "SOURCE")
+        device = Path(source).name
+        if not re.fullmatch(r"mmcblk\d+p2", device):
+            raise ValueError("unknown SD root")
+        sd_counters(root, device, report)
+        log = command("dmesg", "--color=never")
+        if not log:
+            raise ValueError("empty kernel log")
+        check_log(log, fs, device, report)
+    except ERRORS as exc:
+        report("WARN", f"SD or kernel log checks incomplete: {exc}")
+    try:
+        synced = command("timedatectl", "show", "-p", "NTPSynchronized", "--value")
+        report("OK" if synced == "yes" else "WARN", f"NTP synchronized: {synced}")
+    except ERRORS as exc:
+        report("WARN", f"NTP status unavailable: {exc}")
+
+
 def check(root, running):
     status = 0
 
@@ -210,6 +283,7 @@ def check(root, running):
             report("FAIL", f"missing hook: {name}")
     if (root / "var/lib/h68k/grow-root.json").exists():
         report("WARN", "root growth pending")
+    check_runtime(root, fs, report)
     check_network(root, report)
     ports = network()
     report("OK" if ports >= 4 else "WARN", f"{ports} physical Ethernet interfaces")

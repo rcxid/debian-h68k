@@ -38,3 +38,13 @@ make verify-uboot
 2. 同一路径中先扫描 extlinux，再扫描 boot.scr.uimg 和 boot.scr。新镜像只发布 FAT 根目录 boot.scr，显式加载每代 H68K 的 board.dtb。不要替换 FIT 里的控制 DTB。
 3. BSP 检查 Debian 内核的 ARM64 Image 魔数，封装 uInitrd 后通过 booti 启动。sd-7-1 临时脚本实测成功，原 extlinux 失败原因尚未定位。
 4. U-Boot 包的配置与环境均标注 115200，Linux DTS 使用 serial2:1500000n8。不同阶段可能采用不同速率，现场分别测试 115200 和 1500000 8N1。bootdelay 为 0，不能依赖倒计时打断。验证能看到 boot.scr、内核、initramfs、H68K DTB 的加载路径以及 Linux 板型，再做四口回归。
+
+## KASLR 调查
+
+H68K 实机 Debian 6.12.122+deb13-arm64 启用了 CONFIG_RANDOMIZE_BASE，但启动日志明确报告 `KASLR disabled due to lack of seed`。0.4.1 只做诊断，不修改 U-Boot、DTS、内核随机化或熵源。
+
+- Debian 内核源码 `arch/arm64/kernel/pi/kaslr_early.c` 的早期路径读取 /chosen/kaslr-seed，缺失时尝试 CPU RNDR。不能单凭运行时设备树中看不到属性就判断启动器未传递。Linux 启动后 rockchip-rng 可用，无法补做已经结束的内核地址随机化。
+- 当前锁定的 Radxa U-Boot 配置启用 DM_RNG、RNG_ROCKCHIP，未开启 BOARD_RNG_SEED 和 CMD_RNG。[该版本 fdt_chosen](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/common/fdt_support.c#L355) 中 BOARD_RNG_SEED 对应 rng-seed，不能据此认定开启该选项就会传递 kaslr-seed。
+- 后续可在备用 SD 上检查 booti 最终传给内核的 FDT、启动阶段硬件随机源是否可用及失败处理。若评估引导器补丁，应逐次启动获取新鲜随机值，避免写入固定种子、序列号或打印种子。用冷启动和热重启日志复核，不在生产卡上直接替换引导区。
+
+[内核 loglevel 参数](https://docs.kernel.org/admin-guide/kernel-parameters.html)只调整控制台输出阈值。项目从 BSP 0.4.1 开始使用 4，保留 tty1 和 ttyS2，仍可通过 dmesg 排查早期启动。

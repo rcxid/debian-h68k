@@ -184,3 +184,48 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  release:
+    needs: image
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: h68k-sd-${{ github.sha }}
+          path: dist
+      - name: Verify release assets
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          img=debian-13-h68k-arm64.img
+          jq -e --arg sha "$GITHUB_SHA" '.source == $sha' "$img.json"
+          sha256sum "$img.xz" | cmp - "$img.xz.sha256"
+          xz -t "$img.xz"
+      - name: Publish SD image to GitHub Releases
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="sd-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          img=debian-13-h68k-arm64.img
+          cat > notes.md <<NOTES
+          Hinlink H68K (RK3568) · Debian 13 Minimal arm64 · SD 卡测试版
+
+          镜像已通过文件系统、启动文件和模拟扩容检查，尚未通过实机验收。暂不支持安装到 eMMC。
+
+          下载 .img.xz 和 .img.xz.sha256，运行 \`shasum -a 256 -c $img.xz.sha256\`，校验通过后写入整张 SD 卡。请先备份，写入会覆盖卡上的数据。
+
+          首次启动自动扩展根分区。串口 ttyS2 使用 1500000 8N1，按提示设置 root 密码。SSH 仅接受公钥。
+
+          [构建记录]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID) · [源码]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA)
+          NOTES
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+            --title "H68K Debian 13 Minimal · $tag" --notes-file notes.md \
+            "$img.xz" "$img.xz.sha256" "$img.json" | tee -a "$GITHUB_STEP_SUMMARY"

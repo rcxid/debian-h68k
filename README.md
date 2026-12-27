@@ -6,11 +6,15 @@
 
 ## 快速开始
 
-### GitHub Actions
+### 镜像下载与自动发布
 
-打开 [H68K Debian 13 工作流](https://github.com/rcxid/debian-h68k/actions/workflows/check.yml)，选择 main 上成功的运行，或选择 **Run workflow → main**。main 推送和手动运行会生成 SD 镜像，拉取请求仅检查 DTB、BSP、扩容保护和 U-Boot。工作流不发布 Release。
+从 [GitHub Releases](https://github.com/rcxid/debian-h68k/releases) 的最新测试版 Assets 下载 `debian-13-h68k-arm64.img.xz` 和同名 `.sha256` 文件。配套的 `.img.json` 记录源码提交、内核和分区信息。请勿选择 GitHub 自动生成的 Source code 压缩包。
 
-**下载并烧录**。选择 `h68k-sd-<提交号>`（保留 14 天），解开外层 ZIP。在解压目录运行 `shasum -a 256 -c debian-13-h68k-arm64.img.xz.sha256`。校验通过后，用支持 XZ 的写卡工具把 `debian-13-h68k-arm64.img.xz` 写入整张空闲 SD 卡。写入会覆盖卡上所有数据，请先备份并确认设备。首次测试用串口 ttyS2、1500000 8N1，按提示设置 root 密码。SSH 仅支持公钥。详见 [SD 镜像与扩容验收](image/README.md)。
+打开 [H68K Debian 13 工作流](https://github.com/rcxid/debian-h68k/actions/workflows/check.yml)，选择 main 上成功的运行，或选择 **Run workflow → main**。main 推送和手动运行会生成 SD 镜像，拉取请求仅检查 DTB、BSP、扩容保护和 U-Boot。每次 main 成功打包后，工作流会复核提交号、SHA-256 和 XZ 完整性，随后自动发布预发布版。标签格式为 `sd-<运行编号>-<尝试次数>`，重跑不会覆盖旧版。
+
+**下载并烧录**。在下载目录运行 `shasum -a 256 -c debian-13-h68k-arm64.img.xz.sha256`。校验通过后，用支持 XZ 的写卡工具把 `debian-13-h68k-arm64.img.xz` 写入整张空闲 SD 卡。写入会覆盖卡上所有数据，请先备份并确认设备。首次测试用串口 ttyS2、1500000 8N1，按提示设置 root 密码。SSH 仅支持公钥。详见 [SD 镜像与扩容验收](image/README.md)。
+
+也可从 Actions 下载 `h68k-sd-<提交号>`（保留 14 天），此时需先解开外层 ZIP。
 
 **下载根文件系统**。选择 `h68k-rootfs-<提交号>`，解压后运行 `sha256sum -c debian-13-h68k-arm64-rootfs.sha256`。产物保留 7 天。归档需要在后续镜像组装步骤解包，不能直接烧卡。详见 [Rootfs 构建和首次登录](rootfs/README.md)。
 

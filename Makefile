@@ -10,6 +10,8 @@ help:
 	@echo "make check    Run ShellCheck and build the DTB"
 	@echo "make uboot    Fetch and validate the pinned Armbian boot files"
 	@echo "make verify-uboot  Recheck boot files and SD layout offline"
+	@echo "make bsp      Build the arm64 board support package"
+	@echo "make verify-bsp  Test the built package in temporary directories"
 
 source:
 	mkdir -p work
@@ -19,7 +21,7 @@ source:
 		linux-source-6.12/include/uapi/linux/input-event-codes.h
 
 lint:
-	shellcheck -x scripts/*.sh
+	shellcheck -x scripts/*.sh packages/h68k-bsp/hook
 	@for file in scripts/*.sh; do bash -n "$$file" || exit 1; done
 
 dtb:
@@ -38,3 +40,10 @@ uboot:
 verify-uboot:
 	python3 scripts/uboot.py --verify
 	python3 -B -m unittest discover -s tests -p "test_uboot.py"
+
+.PHONY: bsp verify-bsp
+bsp: dtb
+	bash scripts/build-bsp.sh
+
+verify-bsp:
+	python3 -B -m unittest discover -s tests -p "test_bsp.py"

@@ -2,15 +2,15 @@
 
 项目目标是为 Hinlink H68K（RK3568）构建可直接写入 SD 卡的 Debian 13 Trixie arm64 镜像。首版只从 SD 卡启动，保留 Debian 官方内核的 APT 升级能力。eMMC 安装留到 SD 卡方案通过验收之后。
 
-**当前可编译 H68K DTB，并准备和校验 SD 启动组件。** 采用方案 A，使用 Debian 官方 6.12 arm64 内核和独立维护的板级设备树。当前产物只能用于开发验证，不能作为 SD 卡镜像烧录。
+**当前可构建 H68K DTB 和板级支持包，并准备和校验 SD 启动组件。** 采用方案 A，使用 Debian 官方 6.12 arm64 内核和独立维护的板级设备树。当前产物只能用于开发验证，不能作为 SD 卡镜像烧录。
 
 ## 快速开始
 
 ### GitHub Actions
 
-[H68K DTB and U-Boot 工作流](.github/workflows/check.yml) 在推送到 main 或发起 Pull Request 时执行检查。在默认分支合入工作流后，可从 GitHub 的 **Actions → H68K DTB and U-Boot → Run workflow** 手动运行并下载 `h68k-dtb-<提交号>`，保留 14 天。执行环境为 ARM64 Ubuntu Runner 上的 Debian 13 容器。DTB 和 U-Boot 分别检查。手动运行只上传 DTB 及其清单，不上传启动固件或发布 Release。
+[H68K DTB, BSP and U-Boot 工作流](.github/workflows/check.yml) 在推送到 main 或发起 Pull Request 时执行检查。在默认分支合入工作流后，可从 GitHub 的 **Actions → H68K DTB, BSP and U-Boot → Run workflow** 手动运行并下载 `h68k-dtb-<提交号>` 和 `h68k-bsp-<提交号>`，保留 14 天。执行环境为 ARM64 Ubuntu Runner 上的 Debian 13 容器。DTB 和 U-Boot 分别检查。手动运行上传 DTB、清单和 BSP deb，不上传启动固件或发布 Release。
 
-解压后在产物目录运行 `sha256sum -c SHA256SUMS`，macOS 可用 `shasum -a 256 -c SHA256SUMS`。其中 `manifest.txt` 记录 Armbian 提交和 DTC 版本，CI 还会追加仓库提交号和 Debian 源码包版本。校验和只覆盖 DTB。
+解压 DTB 后在产物目录运行 `sha256sum -c SHA256SUMS`，macOS 可用 `shasum -a 256 -c SHA256SUMS`。其中 `manifest.txt` 记录 Armbian 提交和 DTC 版本，CI 还会追加仓库提交号和 Debian 源码包版本。校验和只覆盖 DTB。
 
 ### Debian 13 本地构建
 
@@ -19,12 +19,14 @@
 ```sh
 sudo apt-get update
 sudo apt-get install --no-install-recommends gcc make patch device-tree-compiler \
-    libdigest-sha-perl linux-source-6.12 shellcheck xz-utils ca-certificates curl python3 libarchive-tools
+    libdigest-sha-perl linux-source-6.12 shellcheck xz-utils ca-certificates curl python3 libarchive-tools dpkg
 make source
 make check
 make verify
 make uboot
 make verify-uboot
+make bsp
+make verify-bsp
 ```
 
 | 入口 | 行为 |
@@ -36,8 +38,10 @@ make verify-uboot
 | `make verify` | 使用 fdtget 重新检查 output/rk3568-hinlink-h68k.dtb |
 | `make uboot` | 下载并校验固定版本的 Armbian H68K 启动包，提取到 output/uboot/ |
 | `make verify-uboot` | 离线复核 FIT、extlinux 环境和 SD 布局，运行异常输入测试 |
+| `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.1.0_arm64.deb |
+| `make verify-bsp` | 解包测试升级、回退与失败保护，需要先运行 make bsp |
 
-详见 [U-Boot 启动链与 SD 布局](bootloader/README.md)。
+详见 [U-Boot 启动链与 SD 布局](bootloader/README.md) 和 [BSP 安装与升级](packages/h68k-bsp/README.md)。
 
 已有源码树时可以跳过提取，执行 `make check KERNEL_SRC=/path/to/linux-source-6.12`。也可用 `make source KERNEL_ARCHIVE=/path/to/linux-source-6.12.tar.xz` 指定 Debian 源码归档。日常 CI 跟随 Debian 13 的 6.12 更新。复现历史版本时使用第 1 节的固定输入和干净目录。
 
@@ -47,8 +51,9 @@ make verify-uboot
 - [x] 保存 [Armbian 原始 DTS](dts/upstream/rk3568-hinlink-h68k.dts) 和 [PCIe 总线号候选补丁](dts/patches/0001-fix-pcie-bus-number.patch)。保留上游版权和许可证。更新上游时同时更新提交和 SHA-256，复核补丁及二进制属性。
 - [x] 提交 f912672 已在 GitHub ARM64 Runner 完成 DTB 编译和属性检查。
 - [x] 固定 U-Boot、DDR 和 ATF 输入，静态检查 SD 布局与 extlinux 支持。
-- [ ] 在 GitHub 验证新增 U-Boot 任务，并在 SD 原型完成后实测启动顺序与菜单。
-- [ ] 构建 h68k-bsp、Debian Minimal 根文件系统和升级 Hook，测试内核更新及回退。
+- [x] 提交 84004b4 已在 GitHub ARM64 Runner 通过 U-Boot 和 DTB 检查。
+- [x] 构建 h68k-bsp 和内核升级 Hook，使用临时目录测试菜单更新与回退。
+- [ ] 构建 Debian Minimal 根文件系统，在 SD 实机验证启动顺序、APT 更新和串口回退。
 - [ ] 实现 `make image` 和手动镜像工作流，生成 IMG.XZ、校验和及清单。完成 SD 实机验收后再考虑发布和 eMMC 安装。
 
 ## 1. 选型和版本基线

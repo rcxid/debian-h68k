@@ -12,7 +12,7 @@ BSP 0.4.0 在默认网络配置下为缺少永久地址的两个 RTL8125B 端口
 
 ## 查看设备状态
 
-BSP 0.4.1 默认使用 `loglevel=4`，减少控制台输出，仍可用 `sudo dmesg` 查看内核日志。新增 SD 错误计数、PCIe 链路、根文件系统日志、KASLR 和 NTP 检查。已在 XFS 实机从 0.4.0 升级并重启验证。已知 KASLR 缺少早期种子，详见[引导链调查](bootloader/README.md#kaslr-调查)。
+BSP 0.4.1 默认使用 `loglevel=4`，减少控制台输出，仍可用 `sudo dmesg` 查看内核日志。新增 SD 错误计数、PCIe 链路、根文件系统日志、KASLR 和 NTP 检查。已在 XFS 实机从 0.4.0 升级并重启验证。已知 KASLR 缺少早期种子，暂缓修改引导器，详见[引导链调查](bootloader/README.md#kaslr-调查)。
 
 BSP 0.3.1 起，使用 `sudo h68k-info` 查看板型、温度、系统版本、网口和下次启动内核。使用 `sudo h68k-check` 检查 SD 启动文件、驱动与失败服务。两个命令只读，详见[检查范围与退出码](packages/h68k-bsp/README.md#只读诊断)。
 

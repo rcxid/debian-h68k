@@ -41,10 +41,33 @@ make verify-uboot
 
 ## KASLR 调查
 
-H68K 实机 Debian 6.12.122+deb13-arm64 启用了 CONFIG_RANDOMIZE_BASE，但启动日志明确报告 `KASLR disabled due to lack of seed`。0.4.1 只做诊断，不修改 U-Boot、DTS、内核随机化或熵源。
+**低优先级，暂缓实施。** 保留 [armbian.json](armbian.json) 锁定的 Armbian 26.11.6 引导组件、Debian 官方内核和现有 APT 升级流程。当前设备可以正常启动，但本次启动没有启用内核地址空间布局随机化。BSP 0.4.1 的 `h68k-check` 保留该告警，仅此一项告警时退出码为 1。
 
-- Debian 内核源码 `arch/arm64/kernel/pi/kaslr_early.c` 的早期路径读取 /chosen/kaslr-seed，缺失时尝试 CPU RNDR。不能单凭运行时设备树中看不到属性就判断启动器未传递。Linux 启动后 rockchip-rng 可用，无法补做已经结束的内核地址随机化。
-- 当前锁定的 Radxa U-Boot 配置启用 DM_RNG、RNG_ROCKCHIP，未开启 BOARD_RNG_SEED 和 CMD_RNG。[该版本 fdt_chosen](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/common/fdt_support.c#L355) 中 BOARD_RNG_SEED 对应 rng-seed，不能据此认定开启该选项就会传递 kaslr-seed。
-- 后续可在备用 SD 上检查 booti 最终传给内核的 FDT、启动阶段硬件随机源是否可用及失败处理。若评估引导器补丁，应逐次启动获取新鲜随机值，避免写入固定种子、序列号或打印种子。用冷启动和热重启日志复核，不在生产卡上直接替换引导区。
+### 实机与源码证据
 
-[内核 loglevel 参数](https://docs.kernel.org/admin-guide/kernel-parameters.html)只调整控制台输出阈值。项目从 BSP 0.4.1 开始使用 4，保留 tty1 和 ttyS2，仍可通过 dmesg 排查早期启动。
+- **Linux 启动阶段**。H68K 上的 Debian `6.12.122+deb13-arm64` 启用了 `CONFIG_RANDOMIZE_BASE=y`。命令行未指定 `nokaslr`，启动日志明确报告 `KASLR disabled due to lack of seed`。本机 CPU 特性未列出 RNDR。Linux 后续可用 `rockchip-rng`，但此时已经错过内核地址随机化的时机。
+- **内核读取规则**。Debian 6.12 源码 `arch/arm64/kernel/pi/kaslr_early.c` 中，`get_kaslr_seed()` 读取并清零设备树 `/chosen/kaslr-seed`。需要 8 字节非零值，取不到有效值时 `kaslr_early_init()` 尝试 CPU RNDR。仅检查启动后的设备树无法推断引导器交接时的属性值。
+- **引导器硬件支持**。当前 U-Boot 配置已启用 `CONFIG_DM_RNG`、`CONFIG_RNG_ROCKCHIP` 和 `CONFIG_ROCKCHIP_CRYPTO_V2`。实包 FIT 内的控制设备树中，`rng@fe388000` 状态为 `okay`，兼容串为 `rockchip,cryptov2-rng`，可对应到 [Rockchip RNG 驱动](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/drivers/rng/rockchip_rng.c#L191)。尚未在 U-Boot 阶段实测硬件读取成功。
+- **交接路径**。`boot.scr` 调用 `booti` 后，[Linux 启动准备](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/arch/arm/lib/bootm.c#L233) 进入 [FDT 处理流程](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/common/image-fdt.c#L615)。锁定版本的 [fdt_chosen()](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/common/fdt_support.c#L355) 在启用 `CONFIG_BOARD_RNG_SEED` 时写入的是 `rng-seed`，单独打开该选项不能满足上述 `kaslr-seed` 读取规则。[board_rng_seed()](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/arch/arm/mach-rockchip/board.c#L1246) 在硬件读取失败后还会调用 `rand()`，不宜直接作为 KASLR 的可靠来源。
+
+### 后续方案与验收
+
+当前构建未启用 `CONFIG_BOARD_RNG_SEED`、`CONFIG_CMD_RNG`、`CONFIG_CMD_UUID`、`CONFIG_CMD_SETEXPR` 或 `CONFIG_EFI_LOADER`。尚未找到仅修改现有启动脚本就能可靠获取硬件随机值的方案。更换主线 U-Boot 或切换 EFI 需要重新验证整条启动链，暂不采用。
+
+若后续推进，优先在备用 SD 卡上分阶段验证以下方案。当前仓库尚未实现自编译引导器或种子注入。
+
+1. 固定当前 Radxa 源码、Armbian 补丁、板级配置、DDR 与 BL31，先复现无功能改动的启动基线。将实验产物与默认镜像隔离，保留已验证的官方引导器作回退。不要改写在用 SD 卡的引导区或 eMMC Android。
+2. 在 Linux FDT 交接前验证 `dm_rng_read()`。每次启动独立读取新鲜随机值，仅修改内存中交给 Linux 的 `/chosen/kaslr-seed`，保持磁盘 DTB 和校验清单不变。若另行提供 `rng-seed`，使用独立随机数据。禁止使用固定值、序列号或时间戳代替随机种子，不打印、不持久化种子。
+3. 验证读取失败、全零值和 FDT 写入失败路径。记录错误并允许沿原流程启动，不能复用旧值或误报启用。用内核明确的启用状态验证成功，不能只凭告警消失判断。
+4. 建议完成 10 次热重启、5 次冷启动，分别验证 ext4 和 XFS、四网口与固定 MAC、DTB 哈希、APT 内核更新及回退，并确认拔卡后原 Android 仍可启动。
+
+### 只读复查
+
+```sh
+sudo dmesg | grep -iE 'kaslr|random: crng'
+grep CONFIG_RANDOMIZE_BASE /boot/config-$(uname -r)
+cat /sys/class/misc/hw_random/rng_current
+sudo h68k-check
+```
+
+[内核 loglevel 参数](https://docs.kernel.org/admin-guide/kernel-parameters.html)只调整控制台输出阈值。BSP 0.4.1 使用 `loglevel=4`，保留 tty1 和 ttyS2，仍可通过 dmesg 排查早期启动。

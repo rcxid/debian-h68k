@@ -29,7 +29,7 @@ jobs:
       - name: Build DTB and test H68K BSP
         run: |
           make source
-          make lint bsp verify-bsp
+          make lint bsp verify-bsp test-growth
           dpkg-query -W linux-source-6.12 device-tree-compiler >> output/manifest.txt
           printf 'git_commit=%s\n' "$GITHUB_SHA" >> output/manifest.txt
           cd output
@@ -142,3 +142,45 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+
+  image:
+    needs: [rootfs, uboot]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    container: debian:13-slim
+    steps:
+      - name: Install SD image tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git make curl python3 xz-utils libdigest-sha-perl \
+            device-tree-compiler libarchive-tools fdisk util-linux cloud-guest-utils \
+            mtools dosfstools e2fsprogs diffutils
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: h68k-rootfs-${{ github.sha }}
+          path: output
+      - name: Assemble SD image and simulate first-boot growth
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! make uboot image verify-image 2>&1 | tee /tmp/image.log; then
+            tail -n 25 /tmp/image.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
+      - name: Upload flashable SD image
+        uses: actions/upload-artifact@v6
+        with:
+          name: h68k-sd-${{ github.sha }}
+          path: |
+            output/debian-13-h68k-arm64.img.xz
+            output/debian-13-h68k-arm64.img.xz.sha256
+            output/debian-13-h68k-arm64.img.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

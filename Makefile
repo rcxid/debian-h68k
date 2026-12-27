@@ -14,6 +14,8 @@ help:
 	@echo "make verify-bsp  Test the built package in temporary directories"
 	@echo "make rootfs   Build Debian 13 Minimal on arm64 Linux as root"
 	@echo "make verify-rootfs  Inspect the compressed root filesystem"
+	@echo "make image    Assemble, check and compress the SD card image"
+	@echo "make verify-image  Verify the published image checksum and XZ stream"
 
 source:
 	mkdir -p work
@@ -57,3 +59,14 @@ rootfs:
 verify-rootfs:
 	cd output && shasum -a 256 -c debian-13-h68k-arm64-rootfs.sha256
 	python3 -B scripts/verify-rootfs.py
+
+.PHONY: image verify-image test-growth
+test-growth:
+	python3 -B -m unittest discover -s tests -p "test_growth.py"
+
+image: verify-uboot verify-rootfs test-growth
+	python3 -B scripts/build-image.py
+
+verify-image:
+	cd output && shasum -a 256 -c debian-13-h68k-arm64.img.xz.sha256
+	xz -t output/debian-13-h68k-arm64.img.xz

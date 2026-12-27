@@ -1,0 +1,14 @@
+[Unit]
+Description=Expand the H68K SD root filesystem on first boot
+ConditionPathExists=/var/lib/h68k/grow-root.json
+RequiresMountsFor=/boot/firmware
+After=local-fs.target
+Before=apt-daily.service apt-daily-upgrade.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/h68k-grow-root
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target

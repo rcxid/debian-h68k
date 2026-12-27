@@ -1,0 +1,7 @@
+Package: h68k-bsp
+Pin: origin rcxid.github.io
+Pin-Priority: 500
+
+Package: *
+Pin: origin rcxid.github.io
+Pin-Priority: -1

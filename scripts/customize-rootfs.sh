@@ -12,6 +12,9 @@ install -m644 "output/h68k-bsp_${version}_arm64.deb" "$root/tmp/h68k-bsp.deb"
 target dpkg -i /tmp/h68k-bsp.deb
 rm "$root/tmp/h68k-bsp.deb"
 cp -a --no-preserve=ownership rootfs/overlay/. "$root/"
+install -Dm644 apt/h68k.asc "$root/etc/apt/keyrings/h68k.asc"
+install -Dm644 apt/h68k.sources "$root/etc/apt/sources.list.d/h68k.sources"
+install -Dm644 apt/h68k.pref "$root/etc/apt/preferences.d/h68k.pref"
 bash scripts/configure-locale.sh "$root"
 bash scripts/configure-minimal.sh "$root" "$(cat rootfs/timezone)"
 target env -i LANG=C.UTF-8 locale charmap | grep -Fx UTF-8

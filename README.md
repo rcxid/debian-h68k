@@ -16,6 +16,10 @@ BSP 0.4.1 默认使用 `loglevel=4`，减少控制台输出，仍可用 `sudo dm
 
 BSP 0.3.1 起，使用 `sudo h68k-info` 查看板型、温度、系统版本、网口和下次启动内核。使用 `sudo h68k-check` 检查 SD 启动文件、驱动与失败服务。两个命令只读，详见[检查范围与退出码](packages/h68k-bsp/README.md#只读诊断)。
 
+## BSP 在线升级
+
+本仓库通过 [GitHub Pages](https://rcxid.github.io/debian-h68k/) 发布 Debian 13 arm64 签名 APT 源，仅提供 `h68k-bsp`。集成该源的新镜像通过 `sudo apt update`、`sudo apt upgrade` 更新。旧镜像先按[公钥校验和接入步骤](apt/README.md)配置。
+
 ## 快速开始
 
 已通过临时 boot.scr 启动 sd-7-1 的用户可直接安装 Release 中的 BSP deb，保留 SD 上的数据和 eMMC Android。详见[原地升级、救援和内核回退](packages/h68k-bsp/README.md)。

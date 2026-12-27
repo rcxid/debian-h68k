@@ -46,6 +46,9 @@ def verify():
     overlay = Path("rootfs/overlay")
     expected = {str(p.relative_to(overlay)): p.read_bytes()
                 for p in overlay.rglob("*") if p.is_file()}
+    for directory, name in (("keyrings", "h68k.asc"), ("sources.list.d", "h68k.sources"),
+                            ("preferences.d", "h68k.pref")):
+        expected[f"etc/apt/{directory}/{name}"] = (Path("apt") / name).read_bytes()
     files = {}
     contents = {}
     with tarfile.open(BASE.with_suffix(".tar.xz"), "r|xz") as tar:

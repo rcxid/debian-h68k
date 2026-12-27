@@ -277,3 +277,62 @@ jobs:
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
             --title "H68K Debian 13 Minimal · $tag" --notes-file notes.md \
             debian-13-h68k-arm64-{ext4,xfs}.img.{xz,xz.sha256,json} h68k-bsp_*_arm64.deb{,.sha256} | tee -a "$GITHUB_STEP_SUMMARY"
+
+  apt:
+    needs: release
+    if: github.repository == 'rcxid/debian-h68k' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: h68k-bsp-${{ github.sha }}
+          path: dist
+      - name: Sign arm64 APT repository
+        env:
+          SIGNING_KEY: ${{ secrets.H68K_APT_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill gpg-agent || true; rm -rf "$GNUPGHOME"' EXIT
+          test -n "$SIGNING_KEY" || { echo "::error::Missing H68K_APT_SIGNING_KEY"; exit 1; }
+          printf '%s' "$SIGNING_KEY" | gpg --batch --import
+          unset SIGNING_KEY
+          debs=(dist/h68k-bsp_*_arm64.deb)
+          test "${#debs[@]}" -eq 1
+          python3 scripts/build-apt.py "${debs[0]}" site
+      - name: Verify signature and download with isolated APT
+        run: bash scripts/test-apt.sh site dist/h68k-bsp_*_arm64.deb
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  pages:
+    needs: apt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: h68k-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check main is still current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Deploy signed APT repository
+        uses: actions/deploy-pages@v4
+        id: deployment

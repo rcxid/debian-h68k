@@ -1,0 +1,177 @@
+# H68K 的 Debian 13 Minimal 镜像开发指南
+
+项目目标是为 Hinlink H68K（RK3568）构建可直接写入 SD 卡的 Debian 13 Trixie arm64 镜像。首版只从 SD 卡启动，保留 Debian 官方内核的 APT 升级能力。eMMC 安装留到 SD 卡方案通过验收之后。
+
+当前阶段是方案 A 的离线验证。仓库尚无镜像或构建入口。下文区分已核对的包和源码、拟实现的设计以及需要真机确认的行为。
+
+## 1. 选型和版本基线
+
+| 组件 | 选择 |
+| --- | --- |
+| 用户空间 | Debian 13 arm64，mmdebstrap 的 minbase 变体，加 systemd-sysv、udev、initramfs-tools、ca-certificates 和必要的网络组件 |
+| 内核 | 安装 [linux-image-arm64](https://packages.debian.org/trixie/linux-image-arm64) 元包，跟随 trixie、trixie-updates 和 trixie-security，不锁定 ABI |
+| 设备树 | 固定 [Armbian H68K DTS](https://github.com/armbian/build/blob/ed9bce463bcd215cc865993a57aba0e067cfaccd/patch/kernel/archive/rockchip64-6.18/dt/rk3568-hinlink-h68k.dts)，使用 Debian 同版本的 DTSI 和绑定头文件编译 |
+| 启动链 | 参考 [Armbian 板级配置](https://github.com/armbian/build/blob/main/config/boards/hinlink-h68k.csc)，单独固定 SPL、DDR 初始化固件、ATF、U-Boot 及补丁版本 |
+| 板级包 | 自建 h68k-bsp，管理设备树、启动配置生成器和升级 Hook |
+| 网络 | 计划用 systemd-networkd，串口完成首次配置。首版不预设 WAN/LAN、桥接、转发、NAT 或管理面板 |
+
+### 离线验证输入
+
+以下版本用于复现本次检查。实际发版时从经 APT 验签的仓库解析候选版本，重新跑检查，在构建清单记录包版本和散列。历史包下架时可按版本查 [Debian Snapshot](https://snapshot.debian.org/)。
+
+| 文件或包 | 版本或提交 | SHA-256 |
+| --- | --- | --- |
+| rk3568-hinlink-h68k.dts | ed9bce463bcd215cc865993a57aba0e067cfaccd | `c3b2b913d7e61a83f473bb2a9fb13e3042f8959310c3d22128823aa377af0003` |
+| [linux-source-6.12](https://packages.debian.org/trixie/linux-source-6.12) | 6.12.122-1 | `3472bf028ae51e39ff3459b7154f1d1cfd0fed40b9f51e5da980cc96c234ccbc` |
+| linux-image-6.12.122+deb13-arm64 | 6.12.122-1 | `38ed37c64600197d536b267dd11c650868f08c473b0a9b0c20b9ad90931c6911` |
+| [firmware-realtek](https://packages.debian.org/trixie/firmware-realtek) | 20250410-2 | `925755a9b0891c7dc39bbb73d28ab8f7193d37303b5022e8bc9d458b9b4aaa4e` |
+
+## 2. 四个网口的驱动链
+
+以下配置来自 Debian arm64 内核包中的 `/boot/config-6.12.122+deb13-arm64`。y 表示内建，m 表示模块。表中的端口按电气连接区分，不能据此推断机壳丝印、Linux 接口名或 MAC 地址顺序。
+
+| 端口 | DTS 连接 | 6.12 内核配置（省略 CONFIG_ 前缀） |
+| --- | --- | --- |
+| 千兆 A | gmac0 → mdio0 地址 0，复位 GPIO2_D3 | STMMAC_ETH=m、STMMAC_PLATFORM=m、DWMAC_ROCKCHIP=m、MDIO_BUS=m、REALTEK_PHY=m |
+| 千兆 B | gmac1 → mdio1 地址 0，复位 GPIO1_B0 | 同上，两路各自探测 PHY |
+| 2.5G A | pcie3x1，复位 GPIO3_A4，PCI ID 10ec:8125 | PCIE_ROCKCHIP_DW_HOST=y、PCIE_DW_HOST=y、PHY_ROCKCHIP_SNPS_PCIE3=m、R8169=m |
+| 2.5G B | pcie3x2 使用一条 lane，复位 GPIO2_D0，PCI ID 10ec:8125 | 同上，两个控制器均须成功建链 |
+
+- 千兆口采用通用 Clause 22 PHY 描述。Armbian 修复记录中的板子使用 RTL8211F，实际批次需读取 PHY ID。保留 [I2S 引脚修复](https://github.com/armbian/build/commit/8d798fc74dee2d27f533566a2ceab355152da713)，仅复用 SCLKTX、LRCKTX、SDI0、SDO0，避免音频驱动占用 GPIO1_B0。加载音频驱动后也要测试。
+- 两路 GMAC 均保持 `phy-mode = "rgmii-id"`，保留 [删除额外收发延迟的修复](https://github.com/armbian/build/commit/ed9bce463bcd215cc865993a57aba0e067cfaccd)。原提交涉及 Armbian 的 MAC 驱动补丁，不可由此推断 Debian 驱动也有同样问题。
+- PCIe 3.0 PHY 的 `data-lanes = <1 2>` 用于拆分两条链路。先检查两个 PCI 端点是否枚举，再检查 r8169 绑定。端点缺失时先查 PHY、时钟、复位、电源与时序，安装网卡驱动无法解决未枚举的问题。
+- 在 Debian 软件源启用 `main non-free-firmware`，显式安装 firmware-realtek。包内有 rtl_nic 目录下的 rtl8125a-3、rtl8125b-1、rtl8125b-2、rtl8125bp-2、rtl8125d-1、rtl8125d-2 固件。由驱动按芯片修订版选择，核对启动日志中的请求。首版不引入 r8125 DKMS。
+
+### 二进制交叉检查
+
+在同一内核包的 `usr/lib/modules/6.12.122+deb13-arm64/kernel/drivers/` 下解压模块，核对了下列内容。
+
+| 模块 | 检查结果 |
+| --- | --- |
+| dwmac-rk.ko.xz | 匹配 rockchip,rk3568-gmac，依赖 stmmac 和 stmmac-platform，两者都在包内 |
+| realtek.ko.xz | 含 RTL8211F 和 RTL8211F-VD 千兆 PHY 驱动 |
+| phy-rockchip-snps-pcie3.ko.xz | 匹配 rockchip,rk3568-pcie3-phy |
+| r8169.ko.xz | 匹配 `pci:v000010ECd00008125sv*sd*bc*sc*i*`，声明的 8125 固件 a-3、b-2、d-1 均在上述固件包中 |
+
+内核包中未找到 H68K 专用 DTB。已确认四口所需的主要驱动随官方内核提供，驱动匹配仍取决于实机 PHY ID、PCIe 枚举和芯片修订版。
+
+## 3. DTS 编译结果与候选适配
+
+**方案 A 可以进入 SD 卡原型阶段。** 本次在 macOS arm64 上用 Clang 预处理、DTC 1.7.2 编译和反编译。Debian 两个内核相关 deb 和固件包的 SHA-256 均与所下载的 Debian Packages 索引一致。使用同版 linux-source-6.12 中的 rk3568.dtsi、rk356x-base.dtsi、引脚定义和头文件，未引入 Armbian 的内核补丁。
+
+| 输入 | DTB 字节数 | DTC 结果 |
+| --- | ---: | --- |
+| 原始 Armbian DTS | 63,480 | 生成成功，2 条 pci_device_bus_num 告警 |
+| 只修改下表两个 reg 的临时副本 | 63,480 | 生成成功，0 条告警 |
+
+两个 PCIe 控制器在 Debian 的 rk3568.dtsi 中分属 PCI domain 1 和 2，但各自的 bus-range 都是 0 至 15。上游板级 DTS 的两个根端口地址分别编码了总线 16 和 32。建议以两个域各自的总线 0 进行首轮板测，保留原版作为对照。改动只涉及下表两处，不改变主控的 domain、bus-range、供电和复位配置。
+
+| 节点 | 上游 reg | 候选 reg |
+| --- | --- | --- |
+| /pcie@fe270000/pcie@0,0 | `<0x00100000 0 0 0 0>` | `<0x00000000 0 0 0 0>` |
+| /pcie@fe280000/pcie@0,0 | `<0x00200000 0 0 0 0>` | `<0x00000000 0 0 0 0>` |
+
+反编译两份 DTB 后，均确认 fe2a0000 和 fe010000 的 GMAC 已启用，保持 rgmii-id，无额外 tx_delay、rx_delay。fe270000 和 fe280000 两个 PCIe 主控均启用，每个一条 lane，各有一个 pci10ec,8125 子节点。fe8c0000 的 PHY 已启用并保留 `<1 2>`。核对 I2S1 的 pinctrl 引用后确认没有占用 GPIO1_B0。
+
+同版内核源码还显示以下行为，路径均相对于 linux-source-6.12。
+
+- `drivers/net/ethernet/stmicro/stmmac/dwmac-rk.c` 在 RGMII_ID 分支调用 `set_to_rgmii(bsp_priv, 0, 0)`。RTL8211F 侧的处理见 `drivers/net/phy/realtek/realtek_main.c`。
+- `drivers/phy/rockchip/phy-rockchip-snps-pcie3.c` 读取 data-lanes，RK3568 分支在发现大于 1 的 lane 值时启用拆分。
+- `drivers/pci/controller/dwc/pcie-dw-rockchip.c` 匹配 rockchip,rk3568-pcie，在释放复位前自行等待 100 ms，未读取 `rockchip,init-delay-ms`。不能依赖修改这个属性调时序。
+- `drivers/net/ethernet/realtek/r8169_main.c` 中未找到对 `realtek,led-data` 的直接读取。指示灯表现和数据传输要分别验收。
+
+本轮仅做静态检查和 DTB 编译，未运行 dtbs_check、启动内核或连接实板。零告警不能证明 PCIe 子节点已关联到真实端点，也不能证明旧版板子的千兆时序正常。实测时检查 PCI sysfs 设备的 of_node 关联、驱动绑定和传输质量，记录原版与候选版差异。
+
+### 在 Debian 13 上复现
+
+在干净目录内执行，需有 curl、cpp、device-tree-compiler、xz-utils 和 kmod。以下下载命令以已启用 arm64 和 non-free-firmware 的 Debian 环境为例。下载后先对照第 1 节检查 SHA-256。若换用新 ABI，同步更换包名、版本号和 config 路径。
+
+```sh
+set -eu
+rev=ed9bce463bcd215cc865993a57aba0e067cfaccd
+abi=6.12.122+deb13-arm64
+curl -fL "https://raw.githubusercontent.com/armbian/build/$rev/patch/kernel/archive/rockchip64-6.18/dt/rk3568-hinlink-h68k.dts" -o h68k.dts
+apt download linux-source-6.12=6.12.122-1 "linux-image-$abi:arm64=6.12.122-1" firmware-realtek=20250410-2
+sha256sum *.deb h68k.dts
+for pkg in *.deb; do dpkg-deb -x "$pkg" root; done
+tar -xf root/usr/src/linux-source-6.12.tar.xz
+K=linux-source-6.12
+cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+    -I"$K/include" -I"$K/arch/arm64/boot/dts/rockchip" h68k.dts -o h68k.pp
+dtc -I dts -O dtb -o h68k.dtb h68k.pp
+dtc -I dtb -O dts -o check.dts h68k.dtb
+grep -E '^CONFIG_(DWMAC_ROCKCHIP|STMMAC_ETH|STMMAC_PLATFORM|REALTEK_PHY|R8169|PCIE_ROCKCHIP_DW_HOST|PHY_ROCKCHIP_SNPS_PCIE3)=' "root/boot/config-$abi"
+find root/usr/lib/modules -type f \( -name 'dwmac-rk.ko*' -o -name 'realtek.ko*' -o -name 'r8169.ko*' -o -name 'phy-rockchip-snps-pcie3.ko*' \) -exec modinfo {} \;
+find root/usr/lib/firmware -name 'rtl8125*'
+```
+
+在同一目录生成候选副本，确认 diff 只有上述两处。使用同一套工具编译对照。
+
+```sh
+sed -E 's/reg = <0x00[12]00000 0 0 0 0>/reg = <0x00000000 0 0 0 0>/' h68k.dts > candidate.dts
+diff -u h68k.dts candidate.dts || test "$?" -eq 1
+cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+    -I"$K/include" -I"$K/arch/arm64/boot/dts/rockchip" candidate.dts -o candidate.pp
+dtc -I dts -O dtb -o candidate.dtb candidate.pp
+dtc -I dtb -O dts -o candidate-check.dts candidate.dtb
+```
+
+## 4. SD 卡启动和升级设计
+
+### 镜像布局
+
+1. 使用 Linux 构建环境。macOS 上用 Linux 虚拟机或具备所需块设备能力的容器。首选原生 arm64，跨架构构建需准备 QEMU 用户态模拟。后续将下载、设备树、启动组件、根文件系统、BSP、镜像组装和验收拆成独立步骤。
+2. GPT 分区，首分区暂定从 16 MiB 开始。以实际 U-Boot 打包方式核对各段偏移、长度及 GPT 边界。参考 Armbian 的 `radxa-e25-rk3568_defconfig` 和 `spl-blobs`，还需核对板级补丁及 extlinux 扫描顺序。确认 U-Boot 能加载 Debian arm64 内核的实际压缩格式，必要时在同步阶段生成可启动 Image。
+3. 第一分区 FAT32 挂载到 `/boot/firmware`，初始按 512 MiB 设计，用两套内核、initramfs、DTB 和一次更新的临时文件实测容量。第二分区 ext4 挂载到 `/`，Debian 自主管理其中的 `/boot`。fstab 和内核根参数使用 UUID，不能依赖 mmcblk 编号。首次扩容只允许操作已确认属于启动 SD 卡的根分区。
+4. SD 卡对应 sdmmc0，DTS 中别名为 mmc1。sdhci 对应 eMMC，首版不写入 eMMC 或 SPI。检查 `lsinitramfs` 输出，确保包含 SD 控制器、供电、GPIO、I2C、ext4 和依赖。已查到 MMC_DW_ROCKCHIP、MMC_DW、GPIO_ROCKCHIP、I2C_RK3X、REGULATOR_RK808、REGULATOR_FIXED_VOLTAGE、EXT4_FS 均为模块。必要时在 initramfs-tools 显式添加模块。不能假设构建机的硬件探测结果适用于目标板。
+5. 输出压缩镜像、SHA-256、BSP deb 和版本清单。投产前验证镜像分区、引导文件、软件源、串口登录和首次启动凭据策略。测试工具放入单独的调试镜像或按需安装。
+
+### DTB 所有权和回退
+
+- 将上游原始 DTS 及许可证放在 `dts/upstream/`，本地差异保存在 `dts/patches/`。BSP 包把编译好的 DTB 安装在根文件系统的 `/usr/lib/h68k-bsp/dtb/<修订号>/`，随包提供校验清单。仅 BSP 升级或显式切换板型时改变默认 DTB。保留已知可用的启动副本。
+- 只有 `h68k-update-boot` 负责同步 FAT 分区并生成菜单。禁止同时启用会重写同一菜单的工具。特别要核对 [u-boot-menu 的查找顺序](https://manpages.debian.org/trixie/u-boot-menu/u-boot-update.8.en.html)，默认规则可能优先选择内核附带的版本目录。
+- 在 `/etc/kernel/postinst.d/`、`/etc/kernel/postrm.d/` 和 `/etc/initramfs/post-update.d/` 触发同一个加锁、可重复执行的同步程序。初次构建在挂好目标分区后显式执行一次。使用 Debian 版本比较，处理内核安装、删除、仅刷新 initramfs 和重复调用。
+- 写入前检查挂载点、目标分区 UUID、可写性、剩余空间和输入文件。按代创建独立目录，先写文件、校验散列并刷盘，最后替换菜单。输入不完整时保留旧菜单并报告失败。FAT 断电恢复仍需测试。旧内核包和 `/lib/modules/<ABI>` 也要防止被自动清理，否则只有启动文件无法完整回退。
+- 同一 6.12 系列更新复用已验证 DTB。跨系列内核先完成重新编译和板测，再切换默认项。日常通过 APT 更新，若普通 upgrade 暂缓安装依赖新 ABI 包的元包，应检查 APT 计划。保留串口选择上一版的能力，暂不承诺无人值守自动回滚。
+
+FAT 分区根目录下的 `/extlinux/extlinux.conf` 模板如下。生成器替换所有尖括号占位符，并为上一代生成完整的第二个 LABEL。路径以 U-Boot 读取的分区为准，不能再加 Linux 的挂载点前缀。
+
+```text
+DEFAULT current
+TIMEOUT 30
+LABEL current
+    LINUX /h68k/<代号>/Image
+    INITRD /h68k/<代号>/initrd
+    FDT /h68k/<代号>/rk3568-hinlink-h68k.dtb
+    APPEND root=UUID=<根分区UUID> rootwait rw console=ttyS2,1500000n8
+```
+
+固定使用显式 FDT 路径。串口参数取自 DTS 的 serial2，板测时核对 Linux 设备名。内核包更新后同时检查菜单、实际加载路径和运行中设备树的属性。U-Boot 可能修改 chosen、内存或 MAC 地址，运行时 FDT 的哈希不必等于磁盘文件。
+
+## 5. 实施顺序和验收条件
+
+1. **构建基线**。固定输入，生成 DTB、h68k-bsp、最小根文件系统及 SD 镜像。在 Linux CI 复跑第 3 节，记录 DT 编译告警，加入 DT schema 检查。对生成的镜像只读挂载，检查分区边界、菜单各路径和散列。
+2. **SD 启动**。串口从 BootROM 后的首条可见日志开始记录。分别在 eMMC 为空和已有系统时确认实际引导来源。用 `findmnt /`、`findmnt /boot/firmware`、`lsblk -f` 和 `cat /proc/cmdline` 确认内核及根分区来自目标 SD 卡。确认能登录、冷启动、重启及首次扩容。
+3. **四口映射**。逐一插拔网线，每个硬件批次记录板号、端口丝印、设备路径、PHY ID 或 PCI revision、接口名和 MAC。核对两路 GMAC、两个 10ec:8125 端点和四个独立 MAC。检查重启后地址和映射是否稳定。未验证前不按 eth0 至 eth3 指定用途。
+4. **链路质量**。每次单独接入一个被测口，验证 DHCP、网关和双向传输。千兆口先协商到 1000 Mb/s，2.5G 口使用支持 2500 Mb/s 的对端。每口双向各测至少 60 秒，记录吞吐和前后计数差。检查 CRC、丢包、掉线和 DMA 超时，再做四口并发、冷启动和热重启复测。只在百兆下通过不能验收。
+5. **升级和回退**。在 SD 测试卡上执行真实的内核 ABI 升级，核对新内核和 initramfs、DTB 哈希及每个菜单项。启动新内核确认 `uname -r`、运行时 DT 属性和四口回归，再从串口选择上一个内核验证回退。另测 FAT 未挂载、空间不足、缺 DTB、仅更新 initramfs 和清理旧内核的路径。
+6. **后续 eMMC**。SD 方案验收后单独开发安装器。要求明确识别源盘和目标、确认覆盖范围、生成独立 UUID、重写 fstab 与启动项、校验引导区，拔卡后验证独立启动。保留 SD 救援路径。
+
+调试环境可安装 pciutils、ethtool、iperf3、device-tree-compiler。示例命令中的接口、源地址和对端由现场填写。
+
+```sh
+uname -r
+lspci -nnk -d 10ec:8125
+ip -br link
+journalctl -k -b | grep -Ei 'stmmac|dwmac|mdio|rtl8211|pcie|r8169|firmware|reset|dma'
+dtc -I fs -O dts -o /tmp/running.dts /sys/firmware/devicetree/base
+ethtool -i "$IFACE"
+ethtool "$IFACE"
+ethtool -S "$IFACE" > /tmp/stats-before
+iperf3 -B "$LOCAL_IP" -c "$PEER_IP" -t 60
+iperf3 -B "$LOCAL_IP" -c "$PEER_IP" -t 60 -R
+ethtool -S "$IFACE" > /tmp/stats-after
+diff -u /tmp/stats-before /tmp/stats-after
+```
+
+如果不同批次需要不同 DTB，将差异作为独立补丁管理，通过 `/etc/default/h68k` 和串口菜单显式选择。确认有稳定硬件标识之前不自动判型。

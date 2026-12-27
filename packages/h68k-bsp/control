@@ -1,10 +1,10 @@
 Package: h68k-bsp
-Version: 0.3.1
+Version: 0.4.0
 Architecture: arm64
 Section: admin
 Priority: optional
 Maintainer: H68K project <rcxid@users.noreply.github.com>
-Depends: python3, initramfs-tools, util-linux, mount
+Depends: python3, initramfs-tools, util-linux, mount, ethtool
 Conflicts: u-boot-menu, flash-kernel
 Description: Hinlink H68K SD boot support for Debian 13
  Board-specific device tree and boot.scr updates for Debian arm64 kernels.

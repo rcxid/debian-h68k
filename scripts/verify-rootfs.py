@@ -87,6 +87,8 @@ def verify():
     abi = images[0].split("vmlinuz-")[1]
     require(f"linux-image-{abi}" in packages, "kernel package missing")
     for name in (f"boot/initrd.img-{abi}", f"usr/lib/modules/{abi}/modules.dep",
+                 "usr/sbin/h68k-network-init", "usr/lib/systemd/system/h68k-network-init.service",
+                 "usr/lib/systemd/system/systemd-networkd.service.d/50-h68k.conf",
                  "usr/sbin/h68k-update-boot", "usr/lib/firmware/rtl_nic/rtl8125b-2.fw",
                  "usr/lib/firmware/mediatek/WIFI_RAM_CODE_MT7961_1.bin",
                  "usr/lib/firmware/mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin",

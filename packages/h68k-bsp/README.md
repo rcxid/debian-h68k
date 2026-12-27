@@ -1,6 +1,18 @@
-# h68k-bsp 0.3.1
+# h68k-bsp 0.4.0
 
 适用于本项目的 Debian 13 arm64、6.12 内核和独立 FAT 启动分区。包含板级 DTB、校验清单、同步程序、Hook 和只读诊断命令。安装过程不写 U-Boot、分区表或 eMMC。与 u-boot-menu、flash-kernel 冲突，请勿直接安装到其他板子的系统。
+
+## 稳定网口地址
+
+适用于 ext4 和 XFS 镜像。安装 deb 不重载网络。下一次开机前可执行 `sudo h68k-network-init --preview` 查看将要生成的配置。首次启用可能改变四个有线口的 DHCPv4 租约，建议在路由器中按新 MAC 绑定地址，准备好备用登录方式。DHCP 服务器决定最终 IP。
+
+- systemd-networkd 启动前，h68k-network-init.service 最多等待 PCIe 网口 5 秒，在 /run/systemd/network 创建 19-h68k-*.network。它沿用镜像 DHCPv4 与 IPv6 RA 配置，并给四个有线口设置 ClientIdentifier=mac。无线、千兆 MAC 和 IPv6 DUID 均不修改。
+- 仅匹配 10ec:8125、r8169 和指定平台路径。0001:01:00.0 与 0002:01:00.0 分别编号 1、2。保留永久 MAC。没有永久地址时，对 ASCII 字符串 `h68k-rtl8125-v1:<小写16位板级序列号>:<编号>` 取 SHA-256 前六字节，首字节最低两位置为二进制 10。板级序列号来自运行时设备树，若引导器改变它，地址也会变化。重复序列号可能造成地址冲突。
+- 仅对项目原始 20-h68k.network 生效。修改该文件或在 /etc/systemd/network 新增 .network、.link、对应配置片段目录或 .netdev 会跳过生成。无有效序列号时沿用原配置，探测失败的端口保留原策略。networkd 仅通过 Wants 拉起服务，失败不阻塞网络启动。
+- 退出方法为 `sudo touch /etc/h68k/disable-network-init` 后重启。移除此标记后重启即可恢复。临时文件随重启清空。不要在当前 SSH 链路上手动重载网络。
+- 启动后查看 `sudo h68k-info`、`sudo h68k-check` 和 `sudo journalctl -b -u h68k-network-init`。检查 MAC、重复地址和已有 DHCPv4 租约的客户端标识。端口未接线时无法核实租约。实际验证时记录两个地址，分别重启及重刷后对照。
+
+已在空闲的 enP1p1s0 验证临时设置和恢复 MAC，并在实机预览两口配置。自动启动、DHCP、跨重启及跨镜像稳定性仍待板测。
 
 ## 只读诊断
 
@@ -24,8 +36,8 @@ echo $?
 
 ```sh
 lsblk -f
-sha256sum -c h68k-bsp_0.3.1_arm64.deb.sha256
-sudo apt install ./h68k-bsp_0.3.1_arm64.deb
+sha256sum -c h68k-bsp_0.4.0_arm64.deb.sha256
+sudo apt install ./h68k-bsp_0.4.0_arm64.deb
 sudo h68k-update-boot
 sudo ls -l /boot/firmware/{boot.scr,sd71.scr}
 sudo reboot

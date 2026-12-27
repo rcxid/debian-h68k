@@ -11,6 +11,7 @@ import sys
 from types import SimpleNamespace
 
 boot = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("h68k-update-boot"))))
+net = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("h68k-network-init"))))
 MIB = 1024 * 1024
 ERRORS = (OSError, ValueError, subprocess.SubprocessError)
 
@@ -37,6 +38,57 @@ def layout(root, fs):
     return slots, (fw / "rollback.txt").exists()
 
 
+def mac_source(path):
+    mac = read(path / "address")
+    for port, (bdf, _) in net.PORTS.items():
+        if (path / "device").resolve().name == bdf:
+            try:
+                if net.permanent(path.name) == mac:
+                    return "permanent"
+                if net.derive(net.board(Path("/")), port) == mac:
+                    return "board serial"
+            except ERRORS:
+                pass
+    return "hardware" if read(path / "addr_assign_type") == "0" else "system/driver"
+
+
+def check_network(root, report):
+    interfaces = root / "sys/class/net"
+    if not interfaces.is_dir():
+        return
+    seen = {}
+    for path in interfaces.iterdir():
+        if not (path / "device").exists():
+            continue
+        mac = read(path / "address")
+        if mac in seen:
+            report("WARN", f"duplicate MAC: {seen[mac]} and {path.name}")
+        seen[mac] = path.name
+    if not net.stock(root):
+        report("OK", "custom network policy; skipping board MAC check")
+        return
+    try:
+        ports = net.pci_ports(root)
+        serial = net.board(root)
+        for port, name in ports.items():
+            expected = net.permanent(name) or net.derive(serial, port)
+            match = read(interfaces / name / "address") == expected
+            report("OK" if match else "WARN", f"{name} expected MAC {expected}")
+        if len(ports) != 2:
+            report("WARN", "expected two onboard RTL8125B ports")
+    except ERRORS as exc:
+        report("WARN", f"MAC policy: {exc}")
+    for path in interfaces.iterdir():
+        device = (path / "device").resolve().name
+        if device not in [item[0] for item in net.PORTS.values()] and "platform-" + device not in net.GMACS:
+            continue
+        lease = root / "run/systemd/netif/leases" / read(path / "ifindex")
+        if lease.is_file():
+            client = "clientid=01" + read(path / "address").replace(":", "")
+            ok = client in read(lease).lower().splitlines()
+            report("OK" if ok else "WARN", f"{path.name} DHCPv4 client ID matches MAC: {ok}")
+
+
 def network():
     count = 0
     for path in sorted(Path("/sys/class/net").iterdir()):
@@ -46,7 +98,7 @@ def network():
             count += 1
         speed = read(path / "speed")
         rate = f"{speed} Mbps" if speed.isdigit() and int(speed) else "-"
-        print(f"  {path.name:14} {read(path / 'operstate'):9} {rate:11} {read(path / 'address')}")
+        print(f"  {path.name:14} {read(path / 'operstate'):9} {rate:11} {read(path / 'address')}  {mac_source(path)}")
     return count
 
 
@@ -158,6 +210,7 @@ def check(root, running):
             report("FAIL", f"missing hook: {name}")
     if (root / "var/lib/h68k/grow-root.json").exists():
         report("WARN", "root growth pending")
+    check_network(root, report)
     ports = network()
     report("OK" if ports >= 4 else "WARN", f"{ports} physical Ethernet interfaces")
     for device in ("fe8a0000.usb2phy", "fe8b0000.usb2phy", "fd000000.usb"):

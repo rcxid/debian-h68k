@@ -6,6 +6,10 @@
 
 两种镜像均默认进入命令行，使用上海时区、网络校时和内存日志。重启前请导出需要保留的日志。详见[基础工具与系统默认配置](rootfs/README.md#精简系统默认配置)。
 
+## 有线网口地址
+
+BSP 0.4.0 在默认网络配置下为缺少永久地址的两个 RTL8125B 端口按板级序列号和 PCIe 端口生成稳定 MAC，四个有线口使用 MAC 作为 DHCPv4 客户端标识。首次启用后 **原 IP 可能改变**，请在路由器查询新租约。升级前可查看[预览、退出和验证方法](packages/h68k-bsp/README.md#稳定网口地址)。
+
 ## 查看设备状态
 
 BSP 0.3.1 起，使用 `sudo h68k-info` 查看板型、温度、系统版本、网口和下次启动内核。使用 `sudo h68k-check` 检查 SD 启动文件、驱动与失败服务。两个命令只读，详见[检查范围与退出码](packages/h68k-bsp/README.md#只读诊断)。
@@ -75,7 +79,7 @@ make verify-bsp
 | `make verify` | 使用 fdtget 重新检查 output/rk3568-hinlink-h68k.dtb |
 | `make uboot` | 下载并校验固定版本的 Armbian H68K 启动包，提取到 output/uboot/ |
 | `make verify-uboot` | 离线复核 FIT、boot.scr 环境和 SD 布局，运行异常输入测试 |
-| `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.3.1_arm64.deb |
+| `make bsp` | 重新构建设备树并生成 output/h68k-bsp_0.4.0_arm64.deb |
 | `make verify-bsp` | 解包测试升级、回退与失败保护，需要先运行 make bsp |
 | `sudo make rootfs` | 在原生 ARM64 Debian 13 上使用已生成的 BSP 构建根文件系统，另需 mmdebstrap 等工具 |
 | `make verify-rootfs` | 校验压缩归档、软件包清单和启动所需文件 |

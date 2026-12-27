@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare H68K per-board Ethernet profiles
+DefaultDependencies=no
+After=systemd-udev-trigger.service
+Before=systemd-networkd.service
+ConditionPathExists=/etc/h68k/boot.conf
+ConditionPathExists=!/etc/h68k/disable-network-init
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/h68k-network-init
+RemainAfterExit=yes
+TimeoutStartSec=10s
+UMask=0022

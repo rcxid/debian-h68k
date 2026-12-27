@@ -51,6 +51,7 @@ bsp: dtb
 
 verify-bsp:
 	python3 -B -m unittest discover -s tests -p "test_bsp.py"
+	python3 -B -m unittest discover -s tests -p "test_network.py"
 
 .PHONY: rootfs verify-rootfs
 rootfs:

@@ -25,7 +25,7 @@ make verify-rootfs
 - 内置 `lsusb`、`lspci`、`iw`、`rfkill`、`wpa_supplicant`、`wpa_cli`、`curl` 和 `vim.tiny`。保留 systemd-networkd，全局 wpa_supplicant 服务默认不自启。无线认证和获取地址需自行配置。
 - 默认进入 `multi-user.target`。保留 systemd-timesyncd 网络校时，RTC 使用 UTC。构建前可修改 [timezone](timezone) 中的时区名称，默认 Asia/Shanghai。现有设备可用 `sudo timedatectl set-timezone Etc/UTC` 切换到 UTC。
 - journald 使用内存，目标上限 32 MiB，单文件 4 MiB。重启后日志丢失，排查故障时先用 `sudo journalctl -b > boot.log` 导出。要恢复 Debian 默认行为，可移走 `/etc/systemd/journald.conf.d/60-h68k.conf` 后重启。
-- 构建时校验 machine-id 为空、D-Bus 使用同一标识、无预置 SSH 主机密钥或随机种子。MAC 地址由硬件、驱动和系统策略决定，镜像不写入固定地址。
+- 构建时校验 machine-id 为空、D-Bus 使用同一标识、无预置 SSH 主机密钥或随机种子。镜像中不包含任何设备专属 MAC。BSP 在每次启动时按[稳定网口地址策略](../packages/h68k-bsp/README.md#稳定网口地址)生成运行时配置。
 
 ## 首次启动约定
 

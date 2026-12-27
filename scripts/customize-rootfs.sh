@@ -12,6 +12,8 @@ install -m644 "output/h68k-bsp_${version}_arm64.deb" "$root/tmp/h68k-bsp.deb"
 target dpkg -i /tmp/h68k-bsp.deb
 rm "$root/tmp/h68k-bsp.deb"
 cp -a --no-preserve=ownership rootfs/overlay/. "$root/"
+bash scripts/configure-locale.sh "$root"
+target env -i LANG=C.UTF-8 locale charmap | grep -Fx UTF-8
 install -d "$root/boot/firmware" "$root/etc/h68k" "$root/var/lib/h68k"
 touch "$root/var/lib/h68k/initial-password"
 echo h68k > "$root/etc/hostname"

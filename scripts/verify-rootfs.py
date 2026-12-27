@@ -42,6 +42,8 @@ def verify():
             require(not name.startswith("etc/ssh/ssh_host_"), "shared host key in archive")
     for name, data in expected.items():
         require(contents[name] == data and files[name].uid == 0, f"bad overlay: {name}")
+    require(files["etc/default/locale"].linkname == "../locale.conf",
+            "PAM locale configuration does not point to locale.conf")
     require(files["usr/local/sbin/h68k-first-login"].mode & 0o111, "non-executable setup")
     require(files["usr/local/sbin/h68k-provision"].mode & 0o111, "non-executable SSH setup")
     require(contents["etc/debian_version"].startswith(b"13"), "expected Debian 13")

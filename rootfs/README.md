@@ -47,3 +47,7 @@ sudo reboot
 ```
 
 重启后用 `ip -br link` 查看无线接口，用 `sudo dmesg | grep -Ei 'mt7921|regulatory.db|MT7961'` 检查固件加载情况。加入有密码的无线网络还需配置 wpa_supplicant 或 iwd。无需重刷 SD 卡或升级 BSP。
+
+## 默认语言环境
+
+ext4 和 XFS 镜像共用 `/etc/locale.conf`，默认 `LANG=C.UTF-8`，不设置全局 `LC_ALL`。PAM 通过 `/etc/default/locale` 链接读取该配置。SSH 不接收客户端的 LANG 和 LC_*，保留 COLORTERM 和 NO_COLOR。无需安装 locales 包。已安装的系统不会随 BSP 升级自动更改这些设置。

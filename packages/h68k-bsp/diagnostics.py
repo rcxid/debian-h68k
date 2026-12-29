@@ -103,6 +103,36 @@ def network():
     return count
 
 
+def gpu_status(root):
+    gpu = root / "sys/bus/platform/devices/fde60000.gpu"
+    driver = gpu / "driver"
+    name = driver.resolve().name if driver.exists() else "unbound"
+    node = next((root / "dev/dri" / p.name for p in (gpu / "drm").glob("renderD[0-9]*")
+                 if (root / "dev/dri" / p.name).is_char_device()), None)
+    freq = gpu / "devfreq/fde60000.gpu"
+    current = read(freq / "cur_freq")
+    rates = [int(n) for n in read(freq / "available_frequencies").split() if n.isdigit()]
+    clock = f"{int(current) // 1000000} MHz" if current.isdigit() else "unknown"
+    if rates:
+        clock += f" (max OPP {max(rates) // 1000000} MHz)"
+    model = "Mali-G52" if "rockchip,rk3568-mali" in read(gpu / "of_node/compatible").split("\0") else gpu.name
+    level = "OK" if name == "panfrost" and node else "WARN"
+    return level, f"{model}, driver={name}, {node or 'render node missing'}, {clock}"
+
+
+def mesa_version():
+    try:
+        query = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Status} ${Version}",
+                                "mesa-libgallium"], capture_output=True, text=True, timeout=5)
+    except ERRORS:
+        return "unknown"
+    if query.returncode == 1:
+        return "not installed (optional)"
+    if query.returncode:
+        return "unknown"
+    return query.stdout.removeprefix("installed ")
+
+
 def info():
     print("Board      ", read("/proc/device-tree/model"))
     print("SoC        ", read("/proc/device-tree/compatible").split("\0")[-1])
@@ -115,6 +145,8 @@ def info():
             print(f"{read(path / 'type'):11} {int(temp) / 1000:.1f} °C")
     for path in ("/", "/boot/firmware"):
         print(path, command("findmnt", "-rn", "-M", path, "-o", "SOURCE,FSTYPE,AVAIL"))
+    print("GPU        ", gpu_status(Path("/"))[1])
+    print("Mesa       ", mesa_version(), "(mesa-libgallium)")
     print("Network")
     network()
     if os.geteuid():
@@ -283,6 +315,9 @@ def check(root, running):
             report("FAIL", f"missing hook: {name}")
     if (root / "var/lib/h68k/grow-root.json").exists():
         report("WARN", "root growth pending")
+    level, gpu = gpu_status(root)
+    report(level, f"GPU {gpu}")
+    report("OK", f"Optional Mesa (mesa-libgallium): {mesa_version()}")
     check_runtime(root, fs, report)
     check_network(root, report)
     ports = network()

@@ -1,4 +1,4 @@
-# h68k-bsp 0.4.1
+# h68k-bsp 0.4.2
 
 适用于本项目的 Debian 13 arm64、6.12 内核和独立 FAT 启动分区。包含板级 DTB、校验清单、同步程序、Hook 和只读诊断命令。安装过程不写 U-Boot、分区表或 eMMC。与 u-boot-menu、flash-kernel 冲突，请勿直接安装到其他板子的系统。
 
@@ -42,14 +42,30 @@ echo $?
 
 校验针对磁盘上的启动文件。不能据此判断运行时 DTB 的全部属性、外设吞吐或下次冷启动结果。
 
+### GPU 与可选 Mesa
+
+从 0.4.2 起，两个命令按板载 GPU 的 sysfs 路径查找驱动和对应的 DRM 渲染节点。Mali-G52 型号依据 RK3568 设备树识别。频率来自 devfreq，当前值随负载变化，max OPP 表示可用频点中的最高值。频率不可读时显示 unknown。
+
+`h68k-check` 在 Panfrost 未绑定或对应渲染字符设备缺失时返回 WARN。Mesa 行只报告 Debian 的 mesa-libgallium 包状态，未安装是正常的 Minimal 配置。诊断不会创建图形上下文，也不检查当前用户是否有权访问渲染节点。
+
+需要离屏 3D 渲染时可按需安装以下运行库，无需桌面。
+
+```sh
+sudo apt install --no-install-recommends libgl1-mesa-dri libegl-mesa0 libegl1 libgles2 libgbm1
+```
+
+普通用户直接访问渲染节点需要相应权限。可用 `ls -l /dev/dri/renderD*` 和 `id` 核对。BSP 不修改用户组。
+
+实机已用 Mesa 25.0.7 和 Panfrost 完成 OpenGL ES 3.1 离屏三角形绘制及像素回读。另在运行 BSP 0.4.1 的 XFS 系统上临时解包验证 0.4.2 的两个诊断工具，识别到 renderD128 和 200–800 MHz 可用频点。尚未验证 niri 桌面输出。
+
 ## sd-7-1 原地升级
 
 适用于已用本项目临时 boot.scr 进入 Debian 的 SD 卡。先备份 BOOT，确认 / 和 /boot/firmware 分别挂载在同一 SD 卡的第 2 和第 1 分区。不要格式化或写入 eMMC。将同一 [Release](https://github.com/rcxid/debian-h68k/releases) 中的 deb 和对应 .sha256 复制到板子上的同一目录，在该目录执行以下命令，每一步成功后再继续。
 
 ```sh
 lsblk -f
-sha256sum -c h68k-bsp_0.4.1_arm64.deb.sha256
-sudo apt install ./h68k-bsp_0.4.1_arm64.deb
+sha256sum -c h68k-bsp_0.4.2_arm64.deb.sha256
+sudo apt install ./h68k-bsp_0.4.2_arm64.deb
 sudo h68k-update-boot
 sudo ls -l /boot/firmware/{boot.scr,sd71.scr}
 sudo reboot

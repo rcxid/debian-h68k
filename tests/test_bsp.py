@@ -159,6 +159,7 @@ class BootPackage(unittest.TestCase):
         check = runpy.run_path(str(path))["check"]
         out = io.StringIO()
         with patch.dict(check.__globals__, mount_type=lambda: fs, network=lambda: 4,
+                        mesa_version=lambda: "not installed (optional)",
                         check_runtime=lambda *args: None,
                         command=lambda *args: failed), patch.object(
                 check.__globals__["boot"], "check_mounts", return_value=UUID), \
@@ -169,6 +170,12 @@ class BootPackage(unittest.TestCase):
     def prepare_board(self, fs="ext4"):
         for device in ("fe8a0000.usb2phy", "fe8b0000.usb2phy", "fd000000.usb"):
             (self.root / "sys/bus/platform/devices" / device / "driver").mkdir(parents=True)
+        gpu = self.root / "sys/bus/platform/devices/fde60000.gpu"
+        (gpu / "drm/renderD129").mkdir(parents=True)
+        (gpu / "panfrost").mkdir()
+        (gpu / "driver").symlink_to("panfrost")
+        (self.root / "dev/dri").mkdir(parents=True)
+        (self.root / "dev/dri/renderD129").symlink_to("/dev/null")
         tree = self.root / "proc/device-tree"
         tree.mkdir(parents=True)
         (tree / "compatible").write_bytes(b"hinlink,h68k\0rockchip,rk3568\0")
@@ -177,6 +184,27 @@ class BootPackage(unittest.TestCase):
         for name in names:
             (modules / (name + ".ko.xz")).touch()
         (modules / "modules.dep").write_text("".join(n + ".ko.xz:\n" for n in names))
+
+    def test_optional_mesa(self):
+        version = runpy.run_path(str(self.root / "usr/sbin/h68k-info"))["mesa_version"]
+        with patch.object(subprocess, "run") as query:
+            query.return_value = subprocess.CompletedProcess([], 1, "")
+            self.assertEqual(version(), "not installed (optional)")
+            query.return_value = subprocess.CompletedProcess([], 0, "installed 25.0.7")
+            self.assertEqual(version(), "25.0.7")
+
+    def test_gpu_minimal(self):
+        self.prepare_board()
+        status, output = self.diagnostics()
+        self.assertEqual(status, 0)
+        self.assertIn("renderD129", output)
+        self.assertIn("not installed (optional)", output)
+        gpu = self.root / "sys/bus/platform/devices/fde60000.gpu"
+        (gpu / "driver").unlink()
+        self.assertEqual(self.diagnostics()[0], 1)
+        (gpu / "driver").symlink_to("panfrost")
+        (self.root / "dev/dri/renderD129").unlink()
+        self.assertEqual(self.diagnostics()[0], 1)
 
     def test_diagnostic_status(self):
         self.prepare_board()

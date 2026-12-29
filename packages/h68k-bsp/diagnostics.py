@@ -292,6 +292,13 @@ def check(root, running):
     if config:
         slots, rollback = config
         fw = root / "boot/firmware"
+        if (fw / "no-kaslr.txt").exists():
+            report("WARN", "KASLR helper disabled for next boot")
+        if b"# kaslr " in (fw / "boot.scr").read_bytes():
+            uuid = read(root / "etc/h68k/boot.conf").splitlines()[0]
+            attempt("KASLR helper and boot script", lambda: boot.verify_helper(root, fw, slots, uuid, fs))
+        else:
+            report("WARN", "boot script without KASLR helper")
         for name in ("boot.scr.uimg", "extlinux/extlinux.conf"):
             if (fw / name).exists():
                 report("FAIL", f"{name} can override boot.scr")

@@ -36,7 +36,8 @@ def unpack(package):
         require(LOCK["radxa_revision"].encode() in read("u-boot-metadata.sh"),
                 "unexpected Radxa revision")
         config = read("u-boot-config-target-1").decode().splitlines()
-        for option in ("SPL_LOAD_FIT", "CMD_BOOTI", "CMD_PXE", "CMD_FAT", "CMD_MMC"):
+        for option in ("SPL_LOAD_FIT", "CMD_BOOTI", "CMD_PXE", "CMD_FAT", "CMD_MMC",
+                       "CMD_GO", "CMD_FDT", "CMD_CRC32", "CMD_MEMORY", "SHA256"):
             require(f"CONFIG_{option}=y" in config, f"missing {option}")
         sector = LOCK["files"]["u-boot.itb"]["lba"]
         require(f"CONFIG_SYS_MMCSD_RAW_MODE_U_BOOT_SECTOR={sector:#x}" in config,

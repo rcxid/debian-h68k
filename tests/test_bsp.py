@@ -73,6 +73,84 @@ class BootPackage(unittest.TestCase):
             return data[72:].decode()
         return data[64:]
 
+    def test_kaslr_parser(self):
+        exe = self.root / "parser"
+        subprocess.run(["cc", "-Wall", "-Werror", "tests/kaslr.c", "-o", exe], check=True)
+        for pad in ("a", "an unrelated property that moves the chosen node"):
+            tree = f'/dts-v1/; / {{ model = "{pad}"; chosen {{ kaslr-seed = <0 0>; }}; }};'
+            data = subprocess.check_output(["dtc", "-I", "dts", "-O", "dtb"], input=tree.encode())
+            subprocess.run([exe], input=data, check=True)
+
+    def test_seed_legacy_and_rollback(self):
+        slots = self.bsp.read_slots(self.menu.read_bytes(), UUID)
+        self.menu.write_bytes(self.bsp.script(UUID, slots))
+        self.sync()
+        self.bsp.verify_helper(self.root, self.fat, slots, UUID, "ext4")
+        self.kernel(NEW)
+        self.sync()
+        script = self.payload(self.menu, 6)
+        self.assertEqual(script.count("go 0x08200000"), 3)
+        self.assertEqual(script.count("fdt set /chosen kaslr-seed"), 3)
+        self.assertEqual(script.count("no-kaslr.txt"), 3)
+        self.assertEqual(script.count("crc32 "), 3)
+        self.assertEqual(script.count("booti "), 3)
+        self.assertNotIn("kaslr-seed", self.dtbs()[0].read_bytes().decode(errors="ignore"))
+
+    def test_boot_paths(self):
+        # Execute generated branch logic with stand-ins for U-Boot commands.
+        # This checks ordering and fallback, not the Hush parser or MMIO.
+        self.kernel(NEW)
+        self.sync()
+        current, previous = [p.parent.name for p in self.dtbs()]
+        script = self.payload(self.menu, 6)
+        size = self.bsp.helper(self.root)[1][1]
+        stub = """
+setenv() { :; }
+load() {
+    case "$4" in
+        rollback.txt) [ "$mode" = rollback ];;
+        */uInitrd) slot=$4; [ "$mode" != failfirst ] || [ "$4" != "h68k/$latest/uInitrd" ];;
+        *.bin) filesize=$expected; [ "$mode" != missing ];;
+        *) return 0;;
+    esac
+}
+crc32() { :; }
+mw() { :; }
+cmpword() { [ "$mode" != corrupt ]; }
+fdt() { [ "$mode" != nofdt ]; }
+go() { echo called; [ "$mode" != timeout ]; }
+booti() { echo "$slot"; exit 0; }
+"""
+        # Our test shell only accepts identifiers as function names.
+        script = script.replace("test -e " + self.bsp.DEVICE, "test -e")
+        script = script.replace("mw.l ", "mw ").replace("cmp.l ", "cmpword ")
+        for mode in ("normal", "rollback", "failfirst", "missing", "corrupt", "nofdt", "timeout", "skip"):
+            with self.subTest(mode=mode):
+                if mode == "skip":
+                    (self.fat / "no-kaslr.txt").touch()
+                result = subprocess.check_output(["sh", "-c", stub + script], cwd=self.fat,
+                    env=dict(mode=mode, latest=current, expected=hex(size), devtype="mmc",
+                             devnum="1", distro_bootpart="1", ramdisk_addr_r="0xa200000",
+                             kernel_addr_r="0x280000"), text=True)
+                selected = previous if mode in ("rollback", "failfirst") else current
+                self.assertEqual(result.splitlines()[-1], f"h68k/{selected}/uInitrd")
+                self.assertEqual("called" in result, mode in ("normal", "rollback", "failfirst", "timeout"))
+
+    def test_seed_repair(self):
+        self.prepare_board()
+        target = next((self.fat / "h68k").glob("kaslr-*.bin"))
+        target.write_bytes(b"bad")
+        self.assertEqual(self.diagnostics()[0], 2)
+        self.sync()
+        self.assertEqual(self.diagnostics()[0], 0)
+        (self.fat / "no-kaslr.txt").touch()
+        self.assertEqual(self.diagnostics()[0], 1)
+        original = self.menu.read_bytes()
+        (self.root / "usr/lib/h68k-bsp/kaslr.bin").write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError, "invalid KASLR"):
+            self.sync()
+        self.assertEqual(original, self.menu.read_bytes())
+
     def test_loglevel_migration(self):
         slots = self.bsp.read_slots(self.menu.read_bytes(), UUID)
         current = self.menu.read_bytes()
@@ -176,6 +254,9 @@ class BootPackage(unittest.TestCase):
         (gpu / "driver").symlink_to("panfrost")
         (self.root / "dev/dri").mkdir(parents=True)
         (self.root / "dev/dri/renderD129").symlink_to("/dev/null")
+        cfg = self.root / "etc/h68k/boot.conf"
+        cfg.parent.mkdir(exist_ok=True)
+        cfg.write_text(UUID + "\n1234-ABCD\n")
         tree = self.root / "proc/device-tree"
         tree.mkdir(parents=True)
         (tree / "compatible").write_bytes(b"hinlink,h68k\0rockchip,rk3568\0")

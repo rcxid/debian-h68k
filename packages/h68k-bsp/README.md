@@ -1,6 +1,15 @@
-# h68k-bsp 0.4.3
+# h68k-bsp 0.5.0
 
 适用于本项目的 Debian 13 arm64、6.12 内核和独立 FAT 启动分区。包含板级 DTB、校验清单、同步程序、Hook 和只读诊断命令。安装过程不写 U-Boot、分区表或 eMMC。与 u-boot-menu、flash-kernel 冲突，请勿直接安装到其他板子的系统。
+
+## KASLR 与启动救援
+
+0.5.0 在已验证的 H68K SD 卡上使用 RK3568 硬件随机数。安装包后由现有钩子同步，重启才对当前内核生效。升级前请备份 BOOT 分区。使用项目以外的 U-Boot 时，FIT 校验不匹配会保留旧的无辅助程序启动方式。无需修改 Android 或重新烧写引导器。
+
+- 重启后执行 `sudo h68k-check`。应分别看到 `KASLR helper and boot script` 和 `KASLR enabled`，前者检查磁盘文件，后者来自本次内核日志。刚启动时校时可能未完成。可用 `sudo dmesg | grep -i kaslr` 复查。
+- 如果启动异常，断电后用读卡器在 BOOT 根目录创建 `no-kaslr.txt`（可为空），保留 boot.scr。下次启动会跳过辅助程序，内核仍按原顺序选择。删除此文件并重启恢复。此标记与 `rollback.txt` 相互独立。
+- 辅助程序按 SHA-256 存在 BOOT 的 h68k 目录，供两代内核共用。损坏时可在系统内运行 `sudo h68k-update-boot` 重新同步。不要复用早期实验的 boot.scr.uimg。0.4.x 无法识别新脚本，降级需同时恢复与内核、槽位匹配的完整备份。
+- [实现与测试范围](../../bootloader/README.md#kaslr-调查) 包括已验证和待验证的启动场景。
 
 ## 稳定网口地址
 
@@ -31,7 +40,7 @@ BSP 仅为 `apt-daily.service` 和 `apt-daily-upgrade.service` 替换 Debian 13 
 - PCIe 根端口 0002:00:00.0 的 BAR 分配提示与网卡端点不同。当前 0002:01:00.0 资源已分配，两路链路均为 5 GT/s ×1。若端点消失或链路降速再排查。
 - USB 键盘接收器一次描述符错误 -32 后重试成功。若反复断连或枚举失败，应另行排查 USB 供电、Hub 和设备。
 - mmc0 启动时的 HS200 时钟提示后已识别 eMMC，CRC 和超时计数为零。SD 根分区使用 mmc1，需分别检查。
-- [KASLR 缺少种子](../../bootloader/README.md#kaslr-调查) 仍会触发告警，未修改引导器。
+- 出现 KASLR 缺少种子时，检查跳过标记、辅助文件及 SD 引导器版本，参见上方救援说明。
 
 ## 只读诊断
 
@@ -83,8 +92,8 @@ sudo apt install --no-install-recommends libgl1-mesa-dri libegl-mesa0 libegl1 li
 
 ```sh
 lsblk -f
-sha256sum -c h68k-bsp_0.4.3_arm64.deb.sha256
-sudo apt install ./h68k-bsp_0.4.3_arm64.deb
+sha256sum -c h68k-bsp_0.5.0_arm64.deb.sha256
+sudo apt install ./h68k-bsp_0.5.0_arm64.deb
 sudo h68k-update-boot
 sudo ls -l /boot/firmware/{boot.scr,sd71.scr}
 sudo reboot

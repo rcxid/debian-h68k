@@ -1,5 +1,5 @@
 Package: h68k-bsp
-Version: 0.4.3
+Version: 0.5.0
 Architecture: arm64
 Section: admin
 Priority: optional

@@ -10,6 +10,12 @@ chmod 755 "$stage"
 dtb="$stage/usr/lib/h68k-bsp/dtb/$version"
 (cd output && shasum -a 256 -c SHA256SUMS)
 install -d "$stage/DEBIAN" "$stage/usr/sbin" "$dtb"
+# Freestanding code runs before Linux. No extra runtime packages on the board.
+clang --target=aarch64-none-elf -ffreestanding -fno-stack-protector -mgeneral-regs-only \
+    -ffixed-x18 -Wall -Wextra -Werror -Os -c "$src/kaslr.c" -o "$stage/kaslr.o"
+ld.lld --oformat=binary -T "$src/kaslr.ld" "$stage/kaslr.o" -o "$stage/usr/lib/h68k-bsp/kaslr.bin"
+rm "$stage/kaslr.o"
+(cd "$stage/usr/lib/h68k-bsp" && shasum -a 256 kaslr.bin > kaslr.sha256)
 install -m644 "$src/control" "$stage/DEBIAN/control"
 install -m755 "$src/hook" "$stage/DEBIAN/postinst"
 install -m755 "$src/postrm" "$stage/DEBIAN/postrm"

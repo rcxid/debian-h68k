@@ -28,7 +28,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git gcc make patch device-tree-compiler libdigest-sha-perl \
+            ca-certificates git gcc clang lld make patch device-tree-compiler libdigest-sha-perl \
             linux-source-6.12 shellcheck xz-utils python3 dpkg openssh-client
 
       - uses: actions/checkout@v6

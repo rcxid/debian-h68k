@@ -172,6 +172,8 @@ def check_filesystems(tmp, root, fat, partition, root_id, fat_id, fstype):
     fw = tmp / "firmware"
     bsp = runpy.run_path("packages/h68k-bsp/update_boot.py")
     slots = bsp["read_slots"]((fw / "boot.scr").read_bytes(), root_id, fstype)
+    bsp["verify_helper"](root, fw, slots, root_id, fstype)
+    sd.require(bsp["FIT_SHA256"] == uboot.LOCK["files"]["u-boot.itb"]["sha256"], "unexpected KASLR loader")
     sd.require(len(slots) == 1 and not (fw / "extlinux/extlinux.conf").exists(),
                "unexpected boot configuration")
     for abi, tag in slots.items():

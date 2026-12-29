@@ -41,7 +41,7 @@ make verify-uboot
 
 ## KASLR 调查
 
-**低优先级，暂缓实施。** 保留 [armbian.json](armbian.json) 锁定的 Armbian 26.11.6 引导组件、Debian 官方内核和现有 APT 升级流程。当前设备可以正常启动，但本次启动没有启用内核地址空间布局随机化。BSP 0.4.1 的 `h68k-check` 保留该告警，仅此一项告警时退出码为 1。
+**结论：可在 U-Boot 交接阶段尝试修复，尚未实机启用。** 保留 [armbian.json](armbian.json) 锁定的 Armbian 26.11.6 引导组件、Debian 官方内核和现有 APT 升级流程。当前设备可以正常启动，但本次启动没有启用内核地址空间布局随机化。BSP 0.4.1 的 `h68k-check` 保留该告警，仅此一项告警时退出码为 1。
 
 ### 实机与源码证据
 
@@ -49,6 +49,12 @@ make verify-uboot
 - **内核读取规则**。Debian 6.12 源码 `arch/arm64/kernel/pi/kaslr_early.c` 中，`get_kaslr_seed()` 读取并清零设备树 `/chosen/kaslr-seed`。需要 8 字节非零值，取不到有效值时 `kaslr_early_init()` 尝试 CPU RNDR。仅检查启动后的设备树无法推断引导器交接时的属性值。
 - **引导器硬件支持**。当前 U-Boot 配置已启用 `CONFIG_DM_RNG`、`CONFIG_RNG_ROCKCHIP` 和 `CONFIG_ROCKCHIP_CRYPTO_V2`。实包 FIT 内的控制设备树中，`rng@fe388000` 状态为 `okay`，兼容串为 `rockchip,cryptov2-rng`，可对应到 [Rockchip RNG 驱动](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/drivers/rng/rockchip_rng.c#L191)。尚未在 U-Boot 阶段实测硬件读取成功。
 - **交接路径**。`boot.scr` 调用 `booti` 后，[Linux 启动准备](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/arch/arm/lib/bootm.c#L233) 进入 [FDT 处理流程](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/common/image-fdt.c#L615)。锁定版本的 [fdt_chosen()](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/common/fdt_support.c#L355) 在启用 `CONFIG_BOARD_RNG_SEED` 时写入的是 `rng-seed`，单独打开该选项不能满足上述 `kaslr-seed` 读取规则。[board_rng_seed()](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/arch/arm/mach-rockchip/board.c#L1246) 在硬件读取失败后还会调用 `rand()`，不宜直接作为 KASLR 的可靠来源。
+
+### BSP 0.4.2 复查与离线实验
+
+- 只读核对 XFS 实机的 SD 卡。按锁文件中两个镜像的实际字节数读取，分别为 LBA 64 起 620 个扇区、LBA 16384 起 3251 个扇区。两者 SHA-256 均匹配 armbian.json。此次启动在 0 秒记录缺少种子，16.33 秒才记录 CRNG 初始化完成。用户空间服务、安装随机数工具或更新 initramfs 都赶不上此次内核的 KASLR 决策。
+- 使用项目 DTB（SHA-256 前缀 0367e0929c35）与 libfdt 1.7.2 在主机内存中模拟交接。原始树无 kaslr-seed，单写 rng-seed 无效。写入 8 字节大端测试值后，按 [Linux arm64 早期读取逻辑](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/kernel/pi/kaslr_early.c#L21-L38) 模拟读取、清零和二次读取，结果符合预期。模拟取值失败时删除旧属性，全零值跳过写入，压紧设备树后新增属性返回 FDT_ERR_NOSPACE。上述测试使用主机随机源，未运行真实 U-Boot 或内核。
+- 建议在锁定版 [fdt_chosen()](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/common/fdt_support.c#L350) 获取 chosen 节点后、[收紧 FDT 空间](https://github.com/radxa/u-boot/blob/39cd993e5d6296635438e84f4576b3a9bf76f86e/common/image-fdt.c#L644) 前加入 H68K 专用逻辑。优先验证驱动探测、时钟和硬件读取超时处理，确认后续板级 fixup 保留该属性。错误路径需确保不会把残留种子交给内核。该修改涉及 SD 卡原始引导区，现有 BSP 的 APT 更新不会替换这里的 U-Boot。
 
 ### 后续方案与验收
 

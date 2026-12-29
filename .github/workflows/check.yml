@@ -334,5 +334,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
       - name: Deploy signed APT repository
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
         id: deployment

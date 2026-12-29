@@ -1,4 +1,4 @@
-# h68k-bsp 0.4.2
+# h68k-bsp 0.4.3
 
 适用于本项目的 Debian 13 arm64、6.12 内核和独立 FAT 启动分区。包含板级 DTB、校验清单、同步程序、Hook 和只读诊断命令。安装过程不写 U-Boot、分区表或 eMMC。与 u-boot-menu、flash-kernel 冲突，请勿直接安装到其他板子的系统。
 
@@ -13,6 +13,25 @@
 - 启动后查看 `sudo h68k-info`、`sudo h68k-check` 和 `sudo journalctl -b -u h68k-network-init`。检查 MAC、重复地址和已有 DHCPv4 租约的客户端标识。端口未接线时无法核实租约。实际验证时记录两个地址，分别重启及重刷后对照。
 
 已在 XFS 实机验证两个 RTL8125B 自动应用派生 MAC，升级 0.4.1 并重启后地址不变。enP2p1s0 已确认 DHCPv4 客户端标识使用 MAC。另一口租约与跨重刷稳定性待测。
+
+## APT 定时任务
+
+0.4.3 保留四个网口的 `RequiredForOnline=no`。默认网络配置下，APT 的等待程序无法选出必需接口，即使已经联网，定时任务也可能反复等待 30 秒。
+
+BSP 仅为 `apt-daily.service` 和 `apt-daily-upgrade.service` 替换 Debian 13 的 ExecStartPre。新命令根据板载设备路径找出实际接口名，显式等待任一有线口达到 networkd 的 routable 状态，最多 30 秒。该状态不保证 DNS 或外网连通。沿用原服务的容错行为，超时后继续执行。手动 apt、全局网络等待和网口配置不变。
+
+检测到自定义网络配置、禁用网络初始化、未找到板载网口或缺少 networkd 等待程序时，调用原有 apt-helper。若另有自定义 ExecStartPre，请用 `systemctl cat apt-daily.service apt-daily-upgrade.service` 核对顺序，10-h68k-wait.conf 会清空在它之前定义的预执行命令。
+
+安装后可执行 `time sudo /usr/sbin/h68k-network-init --apt-wait` 单独测试。该模式不写配置。实机临时解包验证时仅 end1 联网，两次耗时均约 0.22 秒。用 `journalctl -b -u apt-daily -u apt-daily-upgrade` 复查后续定时任务。
+
+## 已知启动日志
+
+- 两个 GMAC 报 tx_delay、rx_delay 缺失时，先检查 rgmii-id 模式、协商和错误计数。当前 end1 千兆全双工，收发错误为零，保留已验证的设备树。
+- r8169 初始随机 MAC 由 BSP 后续处理。以 h68k-check 的最终 MAC 和 DHCP 检查为准。
+- PCIe 根端口 0002:00:00.0 的 BAR 分配提示与网卡端点不同。当前 0002:01:00.0 资源已分配，两路链路均为 5 GT/s ×1。若端点消失或链路降速再排查。
+- USB 键盘接收器一次描述符错误 -32 后重试成功。若反复断连或枚举失败，应另行排查 USB 供电、Hub 和设备。
+- mmc0 启动时的 HS200 时钟提示后已识别 eMMC，CRC 和超时计数为零。SD 根分区使用 mmc1，需分别检查。
+- [KASLR 缺少种子](../../bootloader/README.md#kaslr-调查) 仍会触发告警，未修改引导器。
 
 ## 只读诊断
 
@@ -64,8 +83,8 @@ sudo apt install --no-install-recommends libgl1-mesa-dri libegl-mesa0 libegl1 li
 
 ```sh
 lsblk -f
-sha256sum -c h68k-bsp_0.4.2_arm64.deb.sha256
-sudo apt install ./h68k-bsp_0.4.2_arm64.deb
+sha256sum -c h68k-bsp_0.4.3_arm64.deb.sha256
+sudo apt install ./h68k-bsp_0.4.3_arm64.deb
 sudo h68k-update-boot
 sudo ls -l /boot/firmware/{boot.scr,sd71.scr}
 sudo reboot

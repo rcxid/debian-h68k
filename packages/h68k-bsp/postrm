@@ -1,0 +1,4 @@
+#!/bin/sh
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+fi

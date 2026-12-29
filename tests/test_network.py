@@ -32,6 +32,26 @@ class Network(unittest.TestCase):
             (dev / "device").write_text("0x8125")
             (dev / "driver").symlink_to("r8169")
 
+    def test_apt_wait(self):
+        for unit in ("apt-daily", "apt-daily-upgrade"):
+            conf = self.root / f"usr/lib/systemd/system/{unit}.service.d/10-h68k-wait.conf"
+            self.assertIn("ExecStartPre=\nExecStartPre=-/usr/sbin/h68k-network-init --apt-wait",
+                          conf.read_text())
+        wait = self.net["apt_wait_command"]
+        fallback = ["/usr/lib/apt/apt-helper", "wait-online"]
+        waiter = "/usr/lib/systemd/systemd-networkd-wait-online"
+        (self.root / waiter.lstrip("/")).touch()
+        self.assertEqual(wait(self.root), fallback)
+        for name, device in (("lan1", "fe010000.ethernet"), ("eth9", "0002:01:00.0"),
+                             ("wlan0", "0000:01:00.0")):
+            port = self.root / "sys/class/net" / name
+            port.mkdir(parents=True)
+            (port / "device").symlink_to(device)
+        self.assertEqual(wait(self.root), [waiter, "--any", "--timeout=30",
+                                          "--interface=eth9:routable", "--interface=lan1:routable"])
+        self.config.write_text("custom")
+        self.assertEqual(wait(self.root), fallback)
+
     def test_stable_across_installations(self):
         derive = self.net["derive"]
         mac = derive(b"0011223344556677", 1)

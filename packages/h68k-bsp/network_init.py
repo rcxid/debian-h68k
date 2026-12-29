@@ -104,10 +104,29 @@ def generate(root, wait=0):
     return profiles
 
 
+def apt_wait_command(root):
+    fallback = ["/usr/lib/apt/apt-helper", "wait-online"]
+    waiter = "/usr/lib/systemd/systemd-networkd-wait-online"
+    if not stock(root) or not (root / waiter.lstrip("/")).is_file():
+        return fallback
+    devices = {path.removeprefix("platform-") for path in GMACS}
+    devices.update(bdf for bdf, _ in PORTS.values())
+    names = sorted(p.name for p in (root / "sys/class/net").glob("*")
+                   if (p / "device").resolve().name in devices)
+    if not names:
+        return fallback
+    return [waiter, "--any", "--timeout=30", *[f"--interface={n}:routable" for n in names]]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--preview", action="store_true", help="show profiles without writing")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apt-wait", action="store_true", help="wait for any onboard Ethernet link for APT")
+    mode.add_argument("--preview", action="store_true", help="show profiles without writing")
     args = parser.parse_args()
+    if args.apt_wait:
+        cmd = apt_wait_command(Path("/"))
+        os.execv(cmd[0], cmd)
     profiles = generate(Path("/"), 0 if args.preview else 5)
     folder = Path("/run/systemd/network")
     for name, data in profiles.items():

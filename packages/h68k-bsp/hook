@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
-# The image builder provisions UUIDs after creating both filesystems.
+if [ "${1:-}" = configure ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+fi
 if [ -f /etc/h68k/boot.conf ] && [ -x /usr/sbin/h68k-update-boot ]; then
     case "$0" in
         */kernel/postinst.d/*|*/initramfs/post-update.d/*)
